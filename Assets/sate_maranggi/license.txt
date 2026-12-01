@@ -1,0 +1,11 @@
+Model Information:
+* title:	Sate Maranggi
+* source:	https://sketchfab.com/3d-models/sate-maranggi-1a976aa242794aedb058c711c3879f1a
+* author:	PATUNG (https://sketchfab.com/solofreedead)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Sate Maranggi" (https://sketchfab.com/3d-models/sate-maranggi-1a976aa242794aedb058c711c3879f1a) by PATUNG (https://sketchfab.com/solofreedead) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
