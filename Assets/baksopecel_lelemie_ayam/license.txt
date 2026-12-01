@@ -1,0 +1,11 @@
+Model Information:
+* title:	Bakso,Pecel lele,Mie ayam
+* source:	https://sketchfab.com/3d-models/baksopecel-lelemie-ayam-d3e26020637c4a1cb724c25a0f861eee
+* author:	ArtDha (https://sketchfab.com/ardaradestareza)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Bakso,Pecel lele,Mie ayam" (https://sketchfab.com/3d-models/baksopecel-lelemie-ayam-d3e26020637c4a1cb724c25a0f861eee) by ArtDha (https://sketchfab.com/ardaradestareza) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

@@ -1,0 +1,11 @@
+Model Information:
+* title:	Nykytaiteen museo Kiasma vuonna 2018
+* source:	https://sketchfab.com/3d-models/nykytaiteen-museo-kiasma-vuonna-2018-2dbce97b919841f5b2abae713d7fc243
+* author:	Senaatti-kiinteistöt - Senate Properties (https://sketchfab.com/senaatti)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Nykytaiteen museo Kiasma vuonna 2018" (https://sketchfab.com/3d-models/nykytaiteen-museo-kiasma-vuonna-2018-2dbce97b919841f5b2abae713d7fc243) by Senaatti-kiinteistöt - Senate Properties (https://sketchfab.com/senaatti) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
