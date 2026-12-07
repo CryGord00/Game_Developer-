@@ -114,6 +114,17 @@ public class PembeliController : MonoBehaviour
 
     private Vector3 _exitTargetPos;
     private bool _isFleeingAnomaly;
+    private bool _isDisguisedAsHuman;
+    private bool _canDisguiseAsHuman;
+    private int _disguisedAliasNumber = 1;
+    private bool _hasBeenScannedByCamera;
+    private bool _scanConfirmedHuman;
+    private float _glitchTwitchTimer;
+    private float _glitchNextCooldown = 3.5f;
+    private string _disguisedGreetingLine = "";
+    private string _disguisedGreetingEn = "";
+    private string _disguisedWaitingLine = "";
+    private string _disguisedWaitingEn = "";
 
     private readonly List<Vector3> _waypoints = new List<Vector3>();
     private int _currentWaypointIndex;
@@ -134,6 +145,7 @@ public class PembeliController : MonoBehaviour
     private float _sitWeight;
     private float _sitWeightVelocity;
     private float _stateTimer;
+    private float _seatedWaitTimer;
     private float _waitingPoolCooldown;
     private float _receivePulseTimer;
     private float _orderEffectPulseTimer;
@@ -172,7 +184,13 @@ public class PembeliController : MonoBehaviour
 
     public BuyerState CurrentState => _state;
     public int BuyerNumber => buyerNumber;
+    public int DisplayBuyerNumber => _isDisguisedAsHuman ? _disguisedAliasNumber : buyerNumber;
+    public int OrderedSkewerCount => orderedSkewerCount;
     public bool IsAnomaly => isAnomaly;
+    public bool IsDisguisedAsHuman => isAnomaly && _isDisguisedAsHuman;
+    public bool IsOvertThreatAnomaly => isAnomaly && !_isDisguisedAsHuman && IsAnomalyApproachingOrAtGerobak;
+    public bool HasBeenScannedByCamera => _hasBeenScannedByCamera;
+    public bool IsScanConfirmedHuman => _scanConfirmedHuman;
 
     public bool IsReadyInWaitingPool => _state == BuyerState.WaitingToArrive && _waitingPoolCooldown <= 0f;
     public bool IsVisibleInScene => _state != BuyerState.WaitingToArrive;
@@ -198,12 +216,20 @@ public class PembeliController : MonoBehaviour
         isAnomaly &&
         (_state == BuyerState.WalkingToGerobak ||
          _state == BuyerState.QueuedNearGerobak ||
-         _state == BuyerState.GreetingAndOrdering);
+         _state == BuyerState.GreetingAndOrdering ||
+         _state == BuyerState.WaitingForSate);
 
     public void ConfigureVisitorIdentity(int number, bool isAnomalyVisitor)
     {
         buyerNumber = number;
         isAnomaly = isAnomalyVisitor;
+    }
+
+    public void ConfigureDisguisedAnomalyCapability(int visualAliasNumber)
+    {
+        isAnomaly = true;
+        _canDisguiseAsHuman = true;
+        _disguisedAliasNumber = Mathf.Clamp(visualAliasNumber, 1, 5);
     }
 
     public void SetCustomSpawnPosition(Vector3 worldSpawnPos)
@@ -311,7 +337,7 @@ public class PembeliController : MonoBehaviour
         for (int i = 0; i < AllActiveControllers.Count; i++)
         {
             PembeliController c = AllActiveControllers[i];
-            if (c != null && !c.isAnomaly &&
+            if (c != null && (!c.isAnomaly || c.IsDisguisedAsHuman) &&
                 (c._state == BuyerState.GreetingAndOrdering || c._state == BuyerState.WaitingForSate))
             {
                 return c;
@@ -351,7 +377,14 @@ public class PembeliController : MonoBehaviour
         _state = BuyerState.WaitingToArrive;
         _waitingPoolCooldown = cooldownSeconds;
         _currentWalkSpeed = 0f;
+        _seatedWaitTimer = 0f;
         _isFleeingAnomaly = false;
+        if (_footstepAudio != null && _footstepAudio.isPlaying)
+            _footstepAudio.Stop();
+        _isDisguisedAsHuman = false;
+        _hasBeenScannedByCamera = false;
+        _scanConfirmedHuman = false;
+        _glitchTwitchTimer = 0f;
 
         Vector3 spawnPos = GetRandomizedRoadSpawnPosition();
         transform.position = spawnPos;
@@ -372,20 +405,170 @@ public class PembeliController : MonoBehaviour
         orderedSkewerCount = Random.Range(2, 4); // Random pesan 2 atau 3 tusuk sate
         _willSitToEatAfterOrder = Random.value < 0.52f; // Random mau duduk makan di kursi atau langsung pulang
         _isFleeingAnomaly = false;
+        _hasBeenScannedByCamera = false;
+        _scanConfirmedHuman = false;
+        _isDisguisedAsHuman = isAnomaly && _canDisguiseAsHuman;
+        SetupDisguiseCluesForCurrentLevel();
         _currentWalkSpeed = 0f;
         _walkSpeedVelocity = 0f;
         _stateTimer = 0f;
+        _seatedWaitTimer = 0f;
 
         CalculatePathToGerobak();
         _state = BuyerState.WalkingToGerobak;
 
-        if (!isAnomaly)
+        if (!isAnomaly || _isDisguisedAsHuman)
         {
             ShowSharedBanner(
-                $"PEMBELI {buyerNumber} DATANG MENUJU GEROBAK SATE!",
+                GameLocalization.L(
+                    $"Pembeli {DisplayBuyerNumber} datang menuju gerobak sate.",
+                    $"Customer {DisplayBuyerNumber} is approaching the satay stall."),
                 new Color(0.18f, 0.55f, 0.85f, 0.92f),
-                2.2f
+                2.0f
             );
+        }
+    }
+
+    private void SetupDisguiseCluesForCurrentLevel()
+    {
+        if (!isAnomaly || !_isDisguisedAsHuman)
+        {
+            _disguisedGreetingLine = "";
+            _disguisedGreetingEn = "";
+            _disguisedWaitingLine = "";
+            _disguisedWaitingEn = "";
+            return;
+        }
+
+        WarungLevelConfig cfg = AnomalyCameraAndSeatSystem.Instance != null
+            ? AnomalyCameraAndSeatSystem.Instance.CurrentLevelConfig
+            : GameSaveManager.GetLevelConfig(1);
+
+        _glitchTwitchTimer = 0f;
+        float freq = Mathf.Max(0.2f, cfg.anomalyClueFrequency);
+        _glitchNextCooldown = Random.Range(2.4f, 4.6f) / freq;
+
+        bool useSpeechTell = Random.value < cfg.speechTellChance;
+        if (useSpeechTell)
+        {
+            if (cfg.levelNumber <= 1)
+            {
+                string[] level1Id =
+                {
+                    $"\"B-bang... sate {orderedSkewerCount} tusuk... jangan dinyalakan lampunya.\"",
+                    $"\"Saya pesan {orderedSkewerCount} tusuk... dagingnya masih berdetak?\"",
+                    $"\"Bang, {orderedSkewerCount} tusuk ya... kursi di belakang terasa dingin.\""
+                };
+                string[] level1En =
+                {
+                    $"\"S-sir... {orderedSkewerCount} skewers... please turn off that light.\"",
+                    $"\"I'll take {orderedSkewerCount} skewers... is the meat still beating?\"",
+                    $"\"Make it {orderedSkewerCount} skewers... that chair behind feels cold.\""
+                };
+                int pick = Random.Range(0, level1Id.Length);
+                _disguisedGreetingLine = level1Id[pick];
+                _disguisedGreetingEn = level1En[pick];
+                _disguisedWaitingLine = "\"Saya tidak suka dilihat kamera itu, Bang...\"";
+                _disguisedWaitingEn = "\"I don't like that camera pointing at me...\"";
+            }
+            else if (cfg.levelNumber == 2)
+            {
+                int wrongNum = orderedSkewerCount == 3 ? 2 : 3;
+                string[] level2Id =
+                {
+                    $"\"Pesan {wrongNum} tusuk... eh maaf, {orderedSkewerCount} tusuk maksudnya.\"",
+                    $"\"Bang, {orderedSkewerCount} tusuk ya... jam segini biasanya sepi.\"",
+                    $"\"Beli {orderedSkewerCount} tusuk, Bang. Jangan lama-lama menoleh ke saya.\""
+                };
+                string[] level2En =
+                {
+                    $"\"Give me {wrongNum} skewers... sorry, I meant {orderedSkewerCount} skewers.\"",
+                    $"\"I'll take {orderedSkewerCount} skewers... it's usually quiet this late.\"",
+                    $"\"{orderedSkewerCount} skewers, please. Stop staring at my face.\""
+                };
+                int pick = Random.Range(0, level2Id.Length);
+                _disguisedGreetingLine = level2Id[pick];
+                _disguisedGreetingEn = level2En[pick];
+                _disguisedWaitingLine = "\"Aroma asapnya agak berbeda malam ini...\"";
+                _disguisedWaitingEn = "\"The smoke smells strangely sweet tonight...\"";
+            }
+            else
+            {
+                string[] level3Id =
+                {
+                    $"\"Bang, beli satenya {orderedSkewerCount} tusuk ya.\"",
+                    $"\"Pesan {orderedSkewerCount} tusuk sate, Bang. Saya tunggu di depan.\"",
+                    $"\"Satenya {orderedSkewerCount} tusuk ya, Bang. Tolong cepat sedikit.\""
+                };
+                string[] level3En =
+                {
+                    $"\"Hi, {orderedSkewerCount} skewers please.\"",
+                    $"\"I'd like {orderedSkewerCount} skewers. Waiting right here.\"",
+                    $"\"{orderedSkewerCount} skewers, please. Hurry up a bit.\""
+                };
+                int pick = Random.Range(0, level3Id.Length);
+                _disguisedGreetingLine = level3Id[pick];
+                _disguisedGreetingEn = level3En[pick];
+                _disguisedWaitingLine = $"\"Saya tunggu {orderedSkewerCount} tusuk satenya ya Bang.\"";
+                _disguisedWaitingEn = $"\"Waiting on those {orderedSkewerCount} skewers.\"";
+            }
+        }
+        else
+        {
+            _disguisedGreetingLine = $"\"Bang, beli satenya {orderedSkewerCount} tusuk ya!\"";
+            _disguisedGreetingEn = $"\"{orderedSkewerCount} satay skewers, please!\"";
+            _disguisedWaitingLine = $"\"Saya tunggu {orderedSkewerCount} tusuk satenya ya Bang!\"";
+            _disguisedWaitingEn = $"\"Waiting for my {orderedSkewerCount} skewers!\"";
+        }
+    }
+
+    public void MarkScannedByCamera(bool confirmedHuman)
+    {
+        _hasBeenScannedByCamera = true;
+        _scanConfirmedHuman = confirmedHuman;
+        if (!confirmedHuman && _isDisguisedAsHuman)
+        {
+            _isDisguisedAsHuman = false;
+        }
+    }
+
+    public void FleeFromFalseAccusation()
+    {
+        _isFleeingAnomaly = true;
+        BeginWalkingAwayFromGerobak();
+    }
+
+    public void FleeScaredByAnomaly()
+    {
+        if (isAnomaly)
+            return;
+
+        BeginWalkingAwayFromGerobak();
+    }
+
+    public void ForceConvertToOvertThreatInPlace()
+    {
+        _isDisguisedAsHuman = false;
+        _state = BuyerState.GreetingAndOrdering;
+        _stateTimer = 0f;
+        _seatedWaitTimer = 0f;
+    }
+
+    private void RevealDisguiseFromPatienceTimeout()
+    {
+        if (!_isDisguisedAsHuman)
+            return;
+
+        _isDisguisedAsHuman = false;
+        if (AnomalyCameraAndSeatSystem.Instance != null)
+        {
+            AnomalyCameraAndSeatSystem.Instance.OnDisguisedAnomalyDroppedDisguise(this);
+        }
+        else
+        {
+            _state = BuyerState.GreetingAndOrdering;
+            _stateTimer = 0f;
+            _seatedWaitTimer = 0f;
         }
     }
 
@@ -848,6 +1031,15 @@ public class PembeliController : MonoBehaviour
     private void Update()
     {
         float dt = Time.deltaTime;
+
+        if (AnomalyCameraAndSeatSystem.Instance != null &&
+            (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
+             AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+             AnomalyCameraAndSeatSystem.Instance.IsEndingActive))
+        {
+            return;
+        }
+
         _stateTimer += dt;
 
         if (_primaryHudOwner == this && _sharedBannerTimer > 0f)
@@ -859,10 +1051,25 @@ public class PembeliController : MonoBehaviour
         if (_orderEffectPulseTimer > 0f)
             _orderEffectPulseTimer -= dt;
 
-        if (!isAnomaly && buyerNumber == 1 && Input.GetKeyDown(replayWalkKey))
+        if (_isDisguisedAsHuman && IsVisibleInScene)
         {
-            DispatchToGerobakNow();
-            return;
+            if (_glitchTwitchTimer > 0f)
+            {
+                _glitchTwitchTimer -= dt;
+            }
+            else
+            {
+                _glitchNextCooldown -= dt;
+                if (_glitchNextCooldown <= 0f)
+                {
+                    WarungLevelConfig cfg = AnomalyCameraAndSeatSystem.Instance != null
+                        ? AnomalyCameraAndSeatSystem.Instance.CurrentLevelConfig
+                        : GameSaveManager.GetLevelConfig(1);
+                    float freq = Mathf.Max(0.2f, cfg.anomalyClueFrequency);
+                    _glitchTwitchTimer = Mathf.Lerp(0.10f, 0.22f, Mathf.Clamp01(freq));
+                    _glitchNextCooldown = Random.Range(2.4f, 4.8f) / freq;
+                }
+            }
         }
 
         switch (_state)
@@ -953,19 +1160,19 @@ public class PembeliController : MonoBehaviour
             _currentWalkSpeed = 0f;
             _stateTimer = 0f;
 
-            if (!isAnomaly && _assignedQueueSlotIndex > 0)
+            if ((!isAnomaly || _isDisguisedAsHuman) && _assignedQueueSlotIndex > 0)
             {
                 _state = BuyerState.QueuedNearGerobak;
             }
             else
             {
                 _state = BuyerState.GreetingAndOrdering;
-                if (!isAnomaly)
+                if (!isAnomaly || _isDisguisedAsHuman)
                 {
                     TriggerOrderScreenEffect(
-                        $"PESANAN BARU — PEMBELI {buyerNumber}",
-                        $"\"Bang, pesan Sate {orderedSkewerCount} Tusuk ya!\"  [Tekan F]",
-                        new Color(1f, 0.72f, 0.16f, 1f)
+                        $"Pesanan Baru: Pembeli {DisplayBuyerNumber}",
+                        $"Pesan Sate {orderedSkewerCount} Tusuk [Tekan F]",
+                        new Color(0.88f, 0.48f, 0.16f, 1f)
                     );
                 }
             }
@@ -1016,27 +1223,51 @@ public class PembeliController : MonoBehaviour
         _currentWalkSpeed = Mathf.SmoothDamp(_currentWalkSpeed, 0f, ref _walkSpeedVelocity, 0.1f);
         FaceTowardsTarget(_penjualTransform != null ? _penjualTransform.position : _gerobakLookTarget, dt);
 
-        if (isAnomaly)
+        if (isAnomaly && !_isDisguisedAsHuman)
         {
-            // Jika anomali sudah berada di depan gerobak dan Penjual sudah duduk di kursi selama beberapa detik,
-            // atau waktu tunggu anomali habis, anomali pergi
+            // Opsi A + D: Anomali tidak pergi jika pemain tetap berdiri membiarkannya (terus menyerang sampai Game Over).
+            // Hanya jika pemain duduk aman di kursi [E] selama 5.5 detik barulah anomali pergi (dan menakuti antrean jika tidak di-scan [C]).
             bool sellerSeated = AnomalyCameraAndSeatSystem.Instance != null && AnomalyCameraAndSeatSystem.Instance.IsPlayerSeatedOnChair;
-            float leaveTime = sellerSeated ? 5.5f : 14f;
-            if (_stateTimer >= leaveTime)
+            if (sellerSeated)
             {
-                BeginWalkingAwayFromGerobak();
+                _seatedWaitTimer += dt;
+                if (_seatedWaitTimer >= 5.5f)
+                {
+                    if (AnomalyCameraAndSeatSystem.Instance != null)
+                        AnomalyCameraAndSeatSystem.Instance.OnOvertAnomalyLeftWithoutPurge(this);
+                    BeginWalkingAwayFromGerobak();
+                }
             }
+            else
+            {
+                _seatedWaitTimer = Mathf.Max(0f, _seatedWaitTimer - dt * 0.5f);
+            }
+            return;
+        }
+
+        if (_isDisguisedAsHuman && _stateTimer >= 22f)
+        {
+            RevealDisguiseFromPatienceTimeout();
+            return;
+        }
+
+        if (_isDisguisedAsHuman && _stateTimer >= 26f)
+        {
+            RevealDisguiseFromPatienceTimeout();
             return;
         }
 
         if (_sateController == null)
             _sateController = FindObjectOfType<SateTorchController>();
 
-        bool sellerAlreadyTookSate = _sateController != null && _sateController.TakenSateCount > 0;
-        bool sellerAtCounter = IsPlayerWithinInteractionRange();
-        if (sellerAtCounter && (Input.GetKeyDown(interactKey) || sellerAlreadyTookSate))
+        if (AnomalyCameraAndSeatSystem.Instance == null)
         {
-            AcceptOrder();
+            bool sellerAlreadyTookSate = _sateController != null && _sateController.TakenSateCount > 0;
+            bool sellerAtCounter = IsPlayerWithinInteractionRange();
+            if (sellerAtCounter && (Input.GetKeyDown(interactKey) || sellerAlreadyTookSate))
+            {
+                AcceptOrder();
+            }
         }
     }
 
@@ -1045,14 +1276,25 @@ public class PembeliController : MonoBehaviour
         _currentWalkSpeed = Mathf.SmoothDamp(_currentWalkSpeed, 0f, ref _walkSpeedVelocity, 0.1f);
         FaceTowardsTarget(_penjualTransform != null ? _penjualTransform.position : _gerobakLookTarget, dt);
 
+        if (_isDisguisedAsHuman && _stateTimer >= 26f)
+        {
+            RevealDisguiseFromPatienceTimeout();
+            return;
+        }
+
         if (_sateController == null)
             _sateController = FindObjectOfType<SateTorchController>();
 
-        if (Input.GetKeyDown(interactKey) && IsPlayerWithinInteractionRange())
+        if (AnomalyCameraAndSeatSystem.Instance == null && Input.GetKeyDown(interactKey) && IsPlayerWithinInteractionRange())
         {
             ServeSateToBuyer();
         }
     }
+
+    public bool IsPlayerAtCounterForOrder =>
+        IsPlayerWithinInteractionRange() &&
+        (_state == BuyerState.GreetingAndOrdering || _state == BuyerState.WaitingForSate) &&
+        (!isAnomaly || _isDisguisedAsHuman);
 
     private void UpdateOrderCompleted(float dt)
     {
@@ -1216,22 +1458,22 @@ public class PembeliController : MonoBehaviour
 
     public void AcceptOrder()
     {
-        if (_state != BuyerState.GreetingAndOrdering || isAnomaly)
+        if (_state != BuyerState.GreetingAndOrdering || (isAnomaly && !_isDisguisedAsHuman))
             return;
 
         _state = BuyerState.WaitingForSate;
         _stateTimer = 0f;
 
         TriggerOrderScreenEffect(
-            $"ORDER DITERIMA — PEMBELI {buyerNumber}",
-            $"Siapkan {orderedSkewerCount} Tusuk Sate di panggangan (Ambil [G], lalu Serahkan [F] di area gerobak)",
-            new Color(0.20f, 0.85f, 1f, 1f)
+            GameLocalization.L($"Order Diterima: Pembeli {DisplayBuyerNumber}", $"Order Accepted: Customer {DisplayBuyerNumber}"),
+            GameLocalization.L($"Siapkan {orderedSkewerCount} Tusuk Sate [F] lalu serahkan [F]", $"Prepare {orderedSkewerCount} Satay Skewers [F] and serve [F]"),
+            new Color(0.88f, 0.48f, 0.16f, 1f)
         );
     }
 
     public void OnSellerPickedUpSate(int currentTakenCount)
     {
-        if (isAnomaly)
+        if (isAnomaly && !_isDisguisedAsHuman)
             return;
 
         if (_state == BuyerState.GreetingAndOrdering)
@@ -1244,10 +1486,10 @@ public class PembeliController : MonoBehaviour
         {
             int readyCount = Mathf.Min(currentTakenCount, orderedSkewerCount);
             string prepText = readyCount >= orderedSkewerCount
-                ? $"SATE LENGKAP ({readyCount}/{orderedSkewerCount}) — Tekan [F] untuk menyerahkan!"
-                : $"SATE TERAMBIL ({readyCount}/{orderedSkewerCount}) — Ambil sisanya dengan [G]!";
+                ? GameLocalization.L($"Sate lengkap ({readyCount}/{orderedSkewerCount}), tekan [F] untuk menyerahkan", $"Order ready ({readyCount}/{orderedSkewerCount}), press [F] to serve")
+                : GameLocalization.L($"Sate terambil ({readyCount}/{orderedSkewerCount}), ambil sisanya dengan [F]", $"Picked up ({readyCount}/{orderedSkewerCount}), take more with [F]");
             ShowSharedBanner(
-                $"{prepText} Pembeli {buyerNumber}",
+                GameLocalization.L($"{prepText} (Pembeli {DisplayBuyerNumber})", $"{prepText} (Customer {DisplayBuyerNumber})"),
                 new Color(0.16f, 0.68f, 0.30f, 0.94f),
                 2.5f
             );
@@ -1256,8 +1498,23 @@ public class PembeliController : MonoBehaviour
 
     public void ServeSateToBuyer()
     {
-        if (isAnomaly)
+        if (isAnomaly && !_isDisguisedAsHuman)
             return;
+
+        if (PlayerInventorySystem.Instance != null &&
+            !PlayerInventorySystem.Instance.IsHoldingSlot(PlayerInventorySystem.SlotKind.SateMatang))
+        {
+            ShowSharedBanner(
+                GameLocalization.L("Pegang Sate [1] terlebih dahulu untuk melayani!", "Hold Satay [1] first to serve!"),
+                new Color(0.92f, 0.42f, 0.12f, 0.95f), 2.2f);
+            return;
+        }
+
+        if (_isDisguisedAsHuman && _stateTimer >= 26f)
+        {
+            RevealDisguiseFromPatienceTimeout();
+            return;
+        }
 
         if (_sateController == null)
             _sateController = FindObjectOfType<SateTorchController>();
@@ -1268,10 +1525,10 @@ public class PembeliController : MonoBehaviour
             if (!_sateController.TryConsumeTakenSateForBuyer(orderedSkewerCount, out sampleSkewer))
             {
                 string prepHint = !_sateController.IsTorchOn
-                    ? "NYALAKAN TORCH UNTUK MEMBAKAR SATE!"
+                    ? GameLocalization.L("Tekan [F] di panggangan untuk menyalakan bara!", "Press [F] at the grill to light the fire!")
                     : (!_sateController.IsSateCooked
-                        ? "TUNGGU SATE DIBAKAR SELAMA 3 DETIK!"
-                        : "AMBIL SATE MATANG DENGAN [G] SEBELUM MENYERAHKAN!");
+                        ? GameLocalization.L("Tunggu sate matang selama 3 detik!", "Wait 3 seconds for satay to grill!")
+                        : GameLocalization.L("Ambil sate matang di panggangan dengan [F] terlebih dahulu!", "Take cooked satay from the grill with [F] first!"));
                 ShowSharedBanner(prepHint, new Color(0.92f, 0.42f, 0.12f, 0.95f), 2.4f);
                 return;
             }
@@ -1279,6 +1536,22 @@ public class PembeliController : MonoBehaviour
         else
         {
             CharacterHandAnimator.TriggerGrabOnAll();
+            PenjualController.TriggerHandActionOnPlayer();
+        }
+
+        // Jika ternyata pelanggan yang dilayani adalah ANOMALI MENYAMAR -> Jebakan terbongkar!
+        if (isAnomaly && _isDisguisedAsHuman)
+        {
+            _isDisguisedAsHuman = false;
+            if (AnomalyCameraAndSeatSystem.Instance != null)
+            {
+                AnomalyCameraAndSeatSystem.Instance.OnPlayerServedDisguisedAnomaly(this);
+            }
+            else
+            {
+                RepelAnomalyByCamera();
+            }
+            return;
         }
 
         AttachSatePropToBuyerHand(sampleSkewer);
@@ -1295,13 +1568,13 @@ public class PembeliController : MonoBehaviour
         _stateTimer = 0f;
 
         string nextActionLabel = _willSitToEatAfterOrder
-            ? "Duduk Makan di Kursi"
-            : "Langsung Pulang";
+            ? GameLocalization.L("Duduk Makan di Kursi", "Seated to Eat")
+            : GameLocalization.L("Langsung Pulang", "Heading Home");
 
         TriggerOrderScreenEffect(
-            $"ORDER SELESAI! (+Rp {pricePerPortion:N0})",
-            $"Pembeli {buyerNumber} Menerima Sate & Memilih: {nextActionLabel}",
-            new Color(0.22f, 0.96f, 0.48f, 1f)
+            GameLocalization.L($"Order Selesai (+Rp {pricePerPortion:N0})", $"Order Complete (+Rp {pricePerPortion:N0})"),
+            GameLocalization.L($"Pembeli {DisplayBuyerNumber} menerima sate ({nextActionLabel})", $"Customer {DisplayBuyerNumber} received satay ({nextActionLabel})"),
+            new Color(0.24f, 0.62f, 0.39f, 1f)
         );
     }
 
@@ -1617,12 +1890,19 @@ public class PembeliController : MonoBehaviour
         float idleHeadYaw = Mathf.Sin(time * 0.95f) * 5.0f;
         float idleHeadRoll = Mathf.Sin(time * 1.3f) * 1.8f;
 
-        if (isAnomaly)
+        if (isAnomaly && !_isDisguisedAsHuman)
         {
-            // Gerakan kepala anomali agak miring & menyeramkan
+            // Gerakan kepala anomali asli: miring & menyeramkan
             idleHeadRoll = Mathf.Sin(time * 2.7f) * 14f + 8f;
             idleHeadPitch = 5f + Mathf.Sin(time * 4.5f) * 6f;
             walkHeadRoll = Mathf.Sin(time * 3.1f) * 12f + 6f;
+        }
+        else if (_isDisguisedAsHuman && _glitchTwitchTimer > 0f)
+        {
+            // Petunjuk halus anomali yang menyamar: kedutan leher sesaat
+            idleHeadRoll = 26f * Mathf.Sin(time * 42f);
+            idleHeadPitch = -14f;
+            walkHeadRoll = 22f * Mathf.Sin(time * 38f);
         }
         else if (_state == BuyerState.GreetingAndOrdering)
         {
@@ -1696,7 +1976,7 @@ public class PembeliController : MonoBehaviour
         float rightWristWaveRoll = 0f;
         float rightWristWavePitch = 0f;
 
-        if (_state == BuyerState.GreetingAndOrdering && !isAnomaly)
+        if (_state == BuyerState.GreetingAndOrdering && (!isAnomaly || _isDisguisedAsHuman))
         {
             float waveCycle = Mathf.Sin(time * 6.2f);
             bool isWaving = (_stateTimer % 4.5f) < 2.8f;
@@ -1950,10 +2230,69 @@ public class PembeliController : MonoBehaviour
         GUI.color = old;
     }
 
+    public bool TryGetSpeechBubbleInfo(out string bubbleTitle, out string bubbleSpeech, out Color borderCol, out bool isFrontCustomer)
+    {
+        bubbleTitle = "";
+        bubbleSpeech = "";
+        borderCol = new Color(0.88f, 0.48f, 0.16f, 1f);
+        isFrontCustomer = (_state == BuyerState.GreetingAndOrdering || _state == BuyerState.WaitingForSate || _state == BuyerState.OrderCompleted);
+
+        // Tampilkan bubble HANYA untuk pelanggan utama di depan gerobak atau anomali yang sudah terungkap
+        bool isActiveFront = (GetFrontActiveBuyer() == this) &&
+                             (_state == BuyerState.GreetingAndOrdering || _state == BuyerState.WaitingForSate || _state == BuyerState.OrderCompleted);
+        bool isRevealedAnomaly = isAnomaly && !_isDisguisedAsHuman && IsAnomalyApproachingOrAtGerobak;
+
+        if (!IsVisibleInScene || (!isActiveFront && !isRevealedAnomaly))
+            return false;
+
+        if (isRevealedAnomaly)
+        {
+            bubbleTitle = GameLocalization.L("Anomali", "Anomaly");
+            bubbleSpeech = "\"B-baaang...\"";
+            borderCol = new Color(0.79f, 0.19f, 0.17f, 0.96f);
+            return true;
+        }
+
+        string pName = GameLocalization.L($"Pembeli {DisplayBuyerNumber}", $"Customer {DisplayBuyerNumber}");
+        switch (_state)
+        {
+            case BuyerState.GreetingAndOrdering:
+                bubbleTitle = $"{pName}  |  {orderedSkewerCount} {GameLocalization.L("Tusuk", "Skewers")}";
+                bubbleSpeech = (_isDisguisedAsHuman && !string.IsNullOrEmpty(_disguisedGreetingLine))
+                    ? (GameLocalization.IsEnglish ? _disguisedGreetingEn : _disguisedGreetingLine)
+                    : GameLocalization.L($"\"Beli {orderedSkewerCount} tusuk ya, Bang.\"", $"\"{orderedSkewerCount} skewers please.\"");
+                borderCol = new Color(0.88f, 0.48f, 0.16f, 0.98f);
+                return true;
+            case BuyerState.WaitingForSate:
+                int taken = _sateController != null ? _sateController.TakenSateCount : 0;
+                bubbleTitle = $"{pName}  |  {taken}/{orderedSkewerCount}";
+                if (_isDisguisedAsHuman && !string.IsNullOrEmpty(_disguisedWaitingLine))
+                    bubbleSpeech = GameLocalization.IsEnglish ? _disguisedWaitingEn : _disguisedWaitingLine;
+                else
+                    bubbleSpeech = taken >= orderedSkewerCount
+                        ? GameLocalization.L("\"Sudah siap! [F]\"", "\"Ready! [F]\"")
+                        : GameLocalization.L("\"Saya tunggu satenya.\"", "\"Waiting for my order.\"");
+                borderCol = new Color(0.24f, 0.62f, 0.39f, 0.98f);
+                return true;
+            case BuyerState.OrderCompleted:
+                bubbleTitle = pName;
+                bubbleSpeech = GameLocalization.L("\"Makasih, Bang.\"", "\"Thanks!\"");
+                borderCol = new Color(0.24f, 0.62f, 0.39f, 0.98f);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void OnGUI()
     {
+        if (WarungUISystem.Instance != null)
+            return;
+
         if (AnomalyCameraAndSeatSystem.Instance != null &&
-            (AnomalyCameraAndSeatSystem.Instance.IsEndingActive || AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen))
+            (AnomalyCameraAndSeatSystem.Instance.IsEndingActive ||
+             AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
+             AnomalyCameraAndSeatSystem.Instance.IsPaused))
             return;
 
         // Jika sistem HUD terpadu belum ada, gambar fallback HUD kiri atas; jika ada, tampilkan hanya banner singkat jika perlu
@@ -2320,15 +2659,15 @@ public class PembeliController : MonoBehaviour
     {
         switch (_state)
         {
-            case BuyerState.WalkingToGerobak: return "Menuju Gerobak";
-            case BuyerState.QueuedNearGerobak: return "Mengantre";
-            case BuyerState.GreetingAndOrdering: return "Memesan Sate";
-            case BuyerState.WaitingForSate: return "Menunggu Sate";
-            case BuyerState.OrderCompleted: return "Menerima Sate";
-            case BuyerState.WalkingToChairToEat: return "Menuju Kursi";
-            case BuyerState.SittingAndEating: return "Duduk Makan";
-            case BuyerState.WalkingAway: return "Pulang";
-            default: return "Menunggu";
+            case BuyerState.WalkingToGerobak: return GameLocalization.L("Menuju Gerobak", "Approaching Stall");
+            case BuyerState.QueuedNearGerobak: return GameLocalization.L("Mengantre", "In Queue");
+            case BuyerState.GreetingAndOrdering: return GameLocalization.L("Memesan Sate", "Ordering");
+            case BuyerState.WaitingForSate: return GameLocalization.L("Menunggu Sate", "Waiting");
+            case BuyerState.OrderCompleted: return GameLocalization.L("Menerima Sate", "Served");
+            case BuyerState.WalkingToChairToEat: return GameLocalization.L("Menuju Kursi", "Heading to Chair");
+            case BuyerState.SittingAndEating: return GameLocalization.L("Duduk Makan", "Eating");
+            case BuyerState.WalkingAway: return GameLocalization.L("Pulang", "Leaving");
+            default: return GameLocalization.L("Menunggu", "Waiting");
         }
     }
 }

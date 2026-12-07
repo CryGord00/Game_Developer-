@@ -12,9 +12,9 @@ public class SateTorchController : MonoBehaviour
     [SerializeField] private float maxInteractDistance = 900f;
     [SerializeField] private bool startTorchOnInPlayMode = false;
 
-    [Header("Pengaturan Ambil Sate (Tombol G)")]
-    [SerializeField] private KeyCode pickupKey = KeyCode.G;
-    [SerializeField] private KeyCode restockKey = KeyCode.R;
+    [Header("Pengaturan Ambil Sate (Tombol F Terpadu)")]
+    [SerializeField] private KeyCode pickupKey = KeyCode.F;
+    [SerializeField] private KeyCode restockKey = KeyCode.F;
     [SerializeField] private float proximityPickupDistance = 550f;
     [SerializeField] private float sateCookDuration = 3f;
 
@@ -54,13 +54,23 @@ public class SateTorchController : MonoBehaviour
 
     private static Texture2D _whiteTex;
 
-    public int TakenSateCount => _takenSateCount;
-    public int TotalSateCount => Mathf.Max(_pickableSateItems.Count, _takenSateCount);
+    public static SateTorchController Instance { get; private set; }
+
+    public int TakenSateCount => PlayerInventorySystem.Instance != null ? PlayerInventorySystem.Instance.SateCount : _takenSateCount;
+    public int TotalSateCount => Mathf.Max(_pickableSateItems.Count, TakenSateCount);
+    public int RemainingSateCount => GetRemainingSateCount();
     public bool IsTorchOn => _isTorchOn;
     public bool IsSateCooked => _sateCookProgress >= sateCookDuration;
+    public bool IsHoveringSateOrGrill => _isHoveringSate;
+    public bool IsNearSateGrill => _isNearSate;
+    public float CookProgressNormalized => Mathf.Clamp01(_sateCookProgress / Mathf.Max(0.1f, sateCookDuration));
+    public float CookRemainingSeconds => Mathf.Max(0f, sateCookDuration - _sateCookProgress);
+    public bool IsHoldingTorchClick => _isHoldingClick;
+    public float HoldClickProgress => Mathf.Clamp01(_holdTimer / Mathf.Max(0.1f, holdDuration));
 
     private void Awake()
     {
+        Instance = this;
         AutoFindReferences();
         ConfigureTorchVisualsAndColliders();
         InitializePickableSateItems();
@@ -502,7 +512,9 @@ public class SateTorchController : MonoBehaviour
 
         if (justLitTorch)
         {
-            ShowBanner("TORCH MENYALA — SATE MULAI DIBAKAR", new Color(0.92f, 0.42f, 0.10f, 0.94f), 2f);
+            ShowBanner(
+                GameLocalization.L("TORCH MENYALA - SATE MULAI DIBAKAR", "GRILL LIT - SATAY COOKING"),
+                new Color(0.92f, 0.42f, 0.10f, 0.94f), 2f);
         }
 
         if (_torchParticles != null)
@@ -560,6 +572,16 @@ public class SateTorchController : MonoBehaviour
             _statusBannerTimer -= Time.deltaTime;
         }
 
+        if (AnomalyCameraAndSeatSystem.Instance != null &&
+            (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
+             AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+             AnomalyCameraAndSeatSystem.Instance.IsEndingActive))
+        {
+            _isHoldingClick = false;
+            _holdTimer = 0f;
+            return;
+        }
+
         if (_pickableSateItems.Count == 0)
         {
             InitializePickableSateItems();
@@ -571,40 +593,16 @@ public class SateTorchController : MonoBehaviour
         UpdateSateCooking(Time.deltaTime);
         AnimateSateOnGrill();
 
-        // 1. Interaksi tombol G: ambil sate dengan tap singkat di dekat panggangan.
-        bool anomalyAlert = AnomalyCameraAndSeatSystem.Instance != null && AnomalyCameraAndSeatSystem.Instance.IsAnomalyThreatActive;
-        if (Input.GetKeyDown(pickupKey))
+        // Jika sistem terpadu aktif, input [F] diatur oleh koordinator terpadu agar tidak bentrok dengan layanan pembeli.
+        if (AnomalyCameraAndSeatSystem.Instance == null)
         {
-            _eKeyPressTimer = 0f;
-            _eKeyActiveForTap = !anomalyAlert;
-        }
-        if (Input.GetKey(pickupKey) && _eKeyActiveForTap)
-        {
-            _eKeyPressTimer += Time.deltaTime;
-            if (_eKeyPressTimer >= 0.26f)
+            if (Input.GetKeyDown(pickupKey) && (_isHoveringSate || _isNearSate))
             {
-                _eKeyActiveForTap = false;
-            }
-        }
-        if (Input.GetKeyUp(pickupKey) && _eKeyActiveForTap)
-        {
-            _eKeyActiveForTap = false;
-            if (_isHoveringSate || _isNearSate)
-            {
-                TryPickupSate();
+                TryHandleFInteraction();
             }
         }
 
-        // R mengembalikan semua sate ke panggangan jika penjual berada dekat area bakar.
-        if (Input.GetKeyDown(restockKey))
-        {
-            if (IsSellerNearGrill(proximityPickupDistance))
-                RestockAllSate();
-            else
-                ShowBanner("DEKATI PANGGANGAN SATE (scene (3)) UNTUK ISI ULANG", new Color(0.72f, 0.38f, 0.12f, 0.94f), 2.4f);
-        }
-
-        // 2. Interaksi Klik & Tahan 3 Detik untuk Menyalakan / Mematikan Torch
+        // 2. Interaksi Klik & Tahan 3 Detik (opsional selain [F]) untuk Menyalakan / Mematikan Torch
         if (Input.GetMouseButton(0) && _isHoveringSate && !AnomalyCameraAndSeatSystem.IsMouseOverRightCameraPanel())
         {
             if (!_completedHoldThisClick)
@@ -624,7 +622,9 @@ public class SateTorchController : MonoBehaviour
                     _holdTimer = 0f;
 
                     ShowBanner(
-                        nextState ? "TORCH SATE MENYALA!" : "TORCH SATE DIMATIKAN!",
+                        nextState
+                            ? GameLocalization.L("TORCH SATE MENYALA!", "GRILL TORCH LIT!")
+                            : GameLocalization.L("TORCH SATE DIMATIKAN!", "GRILL TORCH OFF!"),
                         nextState ? new Color(0.95f, 0.42f, 0.08f, 0.92f) : new Color(0.18f, 0.35f, 0.52f, 0.92f),
                         2.2f
                     );
@@ -647,23 +647,142 @@ public class SateTorchController : MonoBehaviour
         }
     }
 
+    public bool TryToggleTorchFromHeldItem()
+    {
+        if (!_isHoveringSate && !_isNearSate)
+            return false;
+
+        SetTorchState(!_isTorchOn);
+        PenjualController.TriggerHandActionOnPlayer();
+        return true;
+    }
+
+    public bool TryHandleFInteraction()
+    {
+        if (!_isHoveringSate && !_isNearSate)
+            return false;
+
+        if (PlayerInventorySystem.Instance != null)
+        {
+            PlayerInventorySystem.SlotKind active = PlayerInventorySystem.Instance.ActiveSlot;
+            if (active == PlayerInventorySystem.SlotKind.PemantikBara)
+            {
+                return TryToggleTorchFromHeldItem();
+            }
+            if (active != PlayerInventorySystem.SlotKind.SateMatang)
+            {
+                ShowBanner(
+                    GameLocalization.L(
+                        "Pilih Slot [1] Sate atau [2] Bara Torch!",
+                        "Select Slot [1] Satay or [2] Grill Torch!"),
+                    new Color(0.84f, 0.46f, 0.14f, 0.94f), 2.0f);
+                return true;
+            }
+        }
+
+        int remaining = GetRemainingSateCount();
+        if (remaining == 0)
+        {
+            RestockAllSate();
+            return true;
+        }
+
+        if (!_isTorchOn)
+        {
+            ShowBanner(
+                GameLocalization.L(
+                    "Bara padam! Pilih Slot [2] Bara Torch lalu tekan [F].",
+                    "Grill is off! Select Slot [2] Grill Torch and press [F]."),
+                new Color(0.84f, 0.46f, 0.14f, 0.94f), 2.2f);
+            return true;
+        }
+
+        if (!IsSateCooked)
+        {
+            ShowBanner(
+                GameLocalization.L($"SATE SEDANG DIBAKAR ({CookRemainingSeconds:0.0} DETIK)", $"GRILLING SATAY ({CookRemainingSeconds:0.0}s)"),
+                new Color(0.86f, 0.48f, 0.12f, 0.94f), 1.8f);
+            return true;
+        }
+
+        TryPickupSate();
+        return true;
+    }
+
+    public string GetContextualFPrompt()
+    {
+        if (PlayerInventorySystem.Instance != null)
+        {
+            PlayerInventorySystem.SlotKind active = PlayerInventorySystem.Instance.ActiveSlot;
+            if (active == PlayerInventorySystem.SlotKind.PemantikBara)
+            {
+                return _isTorchOn
+                    ? GameLocalization.L("[F] Matikan Bara", "[F] Extinguish Grill")
+                    : GameLocalization.L("[F] Nyalakan Bara", "[F] Light Grill");
+            }
+            if (active != PlayerInventorySystem.SlotKind.SateMatang)
+            {
+                return GameLocalization.L("Pilih [1] Sate / [2] Bara", "Use [1] Satay / [2] Torch");
+            }
+        }
+
+        int remaining = GetRemainingSateCount();
+        if (remaining == 0)
+            return GameLocalization.L("[F] Isi Ulang Sate", "[F] Restock Satay");
+        if (!_isTorchOn)
+            return GameLocalization.L("Nyalakan di Slot [2]", "Light with Slot [2]");
+        if (!IsSateCooked)
+            return GameLocalization.L($"Membakar ({CookRemainingSeconds:0.0} dtk)", $"Grilling ({CookRemainingSeconds:0.0}s)");
+        if (PlayerInventorySystem.Instance != null && TakenSateCount >= PlayerInventorySystem.Instance.MaxSateCapacity)
+            return GameLocalization.L("Sate Penuh", "Satay Full");
+        return GameLocalization.L($"[F] Ambil Sate ({remaining})", $"[F] Take Satay ({remaining})");
+    }
+
+    public void ResetGrillForNewShift()
+    {
+        foreach (GameObject item in _pickableSateItems)
+        {
+            if (item != null)
+                item.SetActive(true);
+        }
+        _takenSateCount = 0;
+        _sateCookProgress = 0f;
+        SetTorchState(startTorchOnInPlayMode);
+        if (PlayerInventorySystem.Instance != null)
+            PlayerInventorySystem.Instance.SetSateCountSynced(0);
+    }
+
     private void TryPickupSate()
     {
         if (GetRemainingSateCount() == 0)
         {
-            ShowBanner("SATE DI PANGGANGAN HABIS — TEKAN [R] DI DEKAT PANGGANGAN", new Color(0.75f, 0.42f, 0.12f, 0.94f), 2.2f);
+            ShowBanner(
+                GameLocalization.L("SATE DI PANGGANGAN HABIS. TEKAN [F] UNTUK ISI ULANG", "GRILL EMPTY. PRESS [F] TO RESTOCK"),
+                new Color(0.75f, 0.42f, 0.12f, 0.94f), 2.2f);
             return;
         }
 
         if (!_isTorchOn)
         {
-            ShowBanner("NYALAKAN TORCH UNTUK MEMBAKAR SATE", new Color(0.82f, 0.40f, 0.12f, 0.94f), 2.2f);
+            ShowBanner(
+                GameLocalization.L("TEKAN [F] UNTUK NYALAKAN TORCH SATE", "PRESS [F] TO LIGHT GRILL TORCH"),
+                new Color(0.82f, 0.40f, 0.12f, 0.94f), 2.2f);
             return;
         }
 
         if (!IsSateCooked)
         {
-            ShowBanner($"SATE SEDANG DIBAKAR — TUNGGU {Mathf.Max(0f, sateCookDuration - _sateCookProgress):0.0} DETIK", new Color(0.86f, 0.48f, 0.12f, 0.94f), 2f);
+            ShowBanner(
+                GameLocalization.L($"SATE SEDANG DIBAKAR, TUNGGU {Mathf.Max(0f, sateCookDuration - _sateCookProgress):0.0} DETIK", $"GRILLING SATAY, WAIT {Mathf.Max(0f, sateCookDuration - _sateCookProgress):0.0}s"),
+                new Color(0.86f, 0.48f, 0.12f, 0.94f), 2f);
+            return;
+        }
+
+        if (PlayerInventorySystem.Instance != null && TakenSateCount >= PlayerInventorySystem.Instance.MaxSateCapacity)
+        {
+            ShowBanner(
+                GameLocalization.L("INVENTORY SATE PENUH! SERAHKAN KE PEMBELI DENGAN [F]", "SATAY INVENTORY FULL! SERVE CUSTOMER WITH [F]"),
+                new Color(0.82f, 0.42f, 0.12f, 0.94f), 2.2f);
             return;
         }
 
@@ -677,13 +796,19 @@ public class SateTorchController : MonoBehaviour
         {
             targetSate.SetActive(false);
             _takenSateCount++;
+            if (PlayerInventorySystem.Instance != null)
+            {
+                PlayerInventorySystem.Instance.TryAddSate(1);
+                _takenSateCount = PlayerInventorySystem.Instance.SateCount;
+            }
             CharacterHandAnimator.TriggerGrabOnAll();
+            PenjualController.TriggerHandActionOnPlayer();
 
             int total = Mathf.Max(_pickableSateItems.Count, _takenSateCount);
             ShowBanner(
-                $"SATE BERHASIL DIAMBIL! ({_takenSateCount}/{total})",
+                GameLocalization.L($"SATE MASUK INVENTORY ({_takenSateCount}/{total})", $"SATAY ADDED TO INVENTORY ({_takenSateCount}/{total})"),
                 new Color(0.16f, 0.65f, 0.25f, 0.94f),
-                2.2f
+                2.0f
             );
 
             if (PembeliController.Instance != null)
@@ -693,9 +818,8 @@ public class SateTorchController : MonoBehaviour
         }
         else
         {
-            // Jika semua sate di panggangan sudah habis diambil, isi ulang otomatis atau beri info
             ShowBanner(
-                "SEMUA SATE SUDAH DIAMBIL! (Tekan R untuk taruh sate lagi)",
+                GameLocalization.L("SEMUA SATE SUDAH DIAMBIL! TEKAN [F] UNTUK ISI ULANG", "ALL SATAY TAKEN! PRESS [F] TO RESTOCK"),
                 new Color(0.75f, 0.45f, 0.10f, 0.94f),
                 2.4f
             );
@@ -710,12 +834,13 @@ public class SateTorchController : MonoBehaviour
                 item.SetActive(true);
         }
 
-        _takenSateCount = 0;
+        _takenSateCount = PlayerInventorySystem.Instance != null ? PlayerInventorySystem.Instance.SateCount : 0;
         _sateCookProgress = 0f;
         CharacterHandAnimator.TriggerGrabOnAll();
+        PenjualController.TriggerHandActionOnPlayer();
 
         ShowBanner(
-            "SATE DIISI ULANG KE PANGGANGAN!",
+            GameLocalization.L("SATE DIISI ULANG KE PANGGANGAN!", "SATAY RESTOCKED ON THE GRILL!"),
             new Color(0.20f, 0.55f, 0.80f, 0.94f),
             2.0f
         );
@@ -723,7 +848,7 @@ public class SateTorchController : MonoBehaviour
 
     public bool HasEnoughTakenSate(int requestedCount)
     {
-        return _takenSateCount >= Mathf.Max(0, requestedCount);
+        return TakenSateCount >= Mathf.Max(0, requestedCount);
     }
 
     public bool TryConsumeTakenSateForBuyer(int requestedCount, out GameObject sampleSkewer)
@@ -746,8 +871,18 @@ public class SateTorchController : MonoBehaviour
             }
         }
 
-        _takenSateCount = Mathf.Max(0, _takenSateCount - requestedCount);
+        if (PlayerInventorySystem.Instance != null)
+        {
+            if (!PlayerInventorySystem.Instance.TryConsumeSate(requestedCount))
+                return false;
+            _takenSateCount = PlayerInventorySystem.Instance.SateCount;
+        }
+        else
+        {
+            _takenSateCount = Mathf.Max(0, _takenSateCount - requestedCount);
+        }
         CharacterHandAnimator.TriggerGrabOnAll();
+        PenjualController.TriggerHandActionOnPlayer();
         return true;
     }
 
@@ -758,7 +893,9 @@ public class SateTorchController : MonoBehaviour
 
         _sateCookProgress = Mathf.Min(sateCookDuration, _sateCookProgress + deltaTime);
         if (IsSateCooked)
-            ShowBanner("SATE MATANG! TEKAN [G] UNTUK MENGAMBIL", new Color(0.20f, 0.72f, 0.38f, 0.96f), 2.4f);
+            ShowBanner(
+                GameLocalization.L("SATE MATANG! TEKAN [F] UNTUK MENGAMBIL", "SATAY COOKED! PRESS [F] TO TAKE"),
+                new Color(0.20f, 0.72f, 0.38f, 0.96f), 2.4f);
     }
 
     private void AnimateSateOnGrill()
@@ -1075,6 +1212,15 @@ public class SateTorchController : MonoBehaviour
 
     private void OnGUI()
     {
+        if (WarungUISystem.Instance != null)
+            return;
+
+        if (AnomalyCameraAndSeatSystem.Instance != null &&
+            (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
+             AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+             AnomalyCameraAndSeatSystem.Instance.IsEndingActive))
+            return;
+
         Vector2 cx = _clickScreenPos;
         if (cx.sqrMagnitude < 1f)
             cx = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);

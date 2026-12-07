@@ -8,7 +8,7 @@ public class ThirdPersonCamera : MonoBehaviour
 
     [Header("POV Kepala Penjual")]
     [SerializeField] private bool firstPersonView = true;
-    [SerializeField] private float firstPersonEyeHeight = 0.90f;
+    [SerializeField] private float firstPersonEyeHeight = 0.855f;
     [SerializeField] private float firstPersonForwardOffset = 0.085f;
     [SerializeField] private float distance = 4.5f;
     [SerializeField] private float lookAtHeight = 1.5f;
@@ -20,7 +20,7 @@ public class ThirdPersonCamera : MonoBehaviour
     [SerializeField] private float mouseSensitivity = 2.5f;
     [SerializeField] private float minPitch = -45f;
     [SerializeField] private float maxPitch = 55f;
-    [SerializeField] private float defaultPitch = 1.5f;
+    [SerializeField] private float defaultPitch = 3.0f;
 
     [Header("Anti Tembus Dinding")]
     [SerializeField] private bool preventWallClipping = true;
@@ -42,6 +42,11 @@ public class ThirdPersonCamera : MonoBehaviour
     public void SetHeartbeatVisualPulse(float pulseAmount)
     {
         _heartbeatVisualPulse = Mathf.Clamp01(pulseAmount);
+    }
+
+    public void SetMouseSensitivity(float sensitivity)
+    {
+        mouseSensitivity = Mathf.Clamp(sensitivity, 0.5f, 8.0f);
     }
 
     private void Start()
@@ -90,9 +95,21 @@ public class ThirdPersonCamera : MonoBehaviour
             SetCursorLock(false);
         }
 
-        // Jangan putar arah pandang kamera saat mouse sedang diarahkan ke Tombol Kamera di sebelah kanan layar atau saat Game Over
-        if (AnomalyCameraAndSeatSystem.IsMouseOverRightCameraPanel() ||
-            (AnomalyCameraAndSeatSystem.Instance != null && AnomalyCameraAndSeatSystem.Instance.IsGameOver))
+        // Jangan putar arah pandang kamera saat Main Menu, Pause, Cutscene, Ending, atau mouse di atas Panel Kamera kanan
+        bool uiBlocked = AnomalyCameraAndSeatSystem.IsMouseOverRightCameraPanel();
+        if (AnomalyCameraAndSeatSystem.Instance != null)
+        {
+            if (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
+                AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+                AnomalyCameraAndSeatSystem.Instance.IsEndingActive)
+            {
+                uiBlocked = true;
+            }
+        }
+        if (EndingCutsceneController.Instance != null && EndingCutsceneController.Instance.IsPlayingCutscene)
+            uiBlocked = true;
+
+        if (uiBlocked)
             return;
 
         _yaw += Input.GetAxis("Mouse X") * mouseSensitivity;
@@ -102,6 +119,15 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (EndingCutsceneController.Instance != null && EndingCutsceneController.Instance.IsPlayingCutscene)
+            return;
+
+        if (AnomalyCameraAndSeatSystem.Instance != null && AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen)
+        {
+            PositionCameraForMainMenuBackdrop();
+            return;
+        }
+
         if (target == null)
             return;
 
@@ -293,6 +319,25 @@ public class ThirdPersonCamera : MonoBehaviour
         }
 
         return pivot + direction.normalized * closestDistance;
+    }
+
+    private void PositionCameraForMainMenuBackdrop()
+    {
+        Vector3 cartCenter = AnomalyCameraAndSeatSystem.Instance != null
+            ? AnomalyCameraAndSeatSystem.Instance.CartWindowCenterWorld
+            : (target != null ? target.position : transform.position);
+        Vector3 frontDir = AnomalyCameraAndSeatSystem.Instance != null
+            ? AnomalyCameraAndSeatSystem.Instance.CartFrontDirection
+            : Vector3.forward;
+
+        Vector3 right = new Vector3(-frontDir.z, 0f, frontDir.x).normalized;
+        float sway = Mathf.Sin(Time.unscaledTime * 0.18f) * 28f;
+        Vector3 camPos = cartCenter + frontDir * 360f + right * (-160f + sway) + Vector3.up * 175f;
+        Vector3 lookPos = cartCenter + right * 40f + Vector3.up * 70f;
+
+        transform.position = Vector3.Lerp(transform.position, camPos, Time.unscaledDeltaTime * 3.5f);
+        Quaternion targetRot = Quaternion.LookRotation((lookPos - transform.position).normalized, Vector3.up);
+        transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, Time.unscaledDeltaTime * 3.5f);
     }
 
     private static void SetCursorLock(bool locked)

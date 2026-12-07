@@ -38,6 +38,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     [SerializeField] private float detakJantungMaxVolume = 0.95f;
 
     private readonly List<PembeliController> _allVisitors = new List<PembeliController>();
+    private readonly List<PembeliController> _disguisedAnomalies = new List<PembeliController>();
+    private readonly List<PembeliController> _overtAnomalies = new List<PembeliController>();
     private readonly List<PembeliController> _activeQueueAtGerobak = new List<PembeliController>();
     private readonly List<Transform> _plasticChairs = new List<Transform>();
     private readonly List<Transform> _plasticTables = new List<Transform>();
@@ -55,6 +57,23 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private int _lastDispatchedBuyerIndex = 1;
     private int _lastDispatchedAnomalyIndex = 1;
 
+    public const int NightsPerEndingRun = 3;
+
+    // Level & Save State
+    private int _currentLevel = 1;
+    private WarungLevelConfig _currentLevelConfig;
+    private int _carriedScoreBeforeShift;
+    private int _carriedMoneyBeforeShift;
+    private int _anomaliesServedCount;
+    private int _falseAccusationsCount;
+    private int _runCarriedAnomaliesDetected;
+    private int _runTotalFalseAccusations;
+    private int _runTotalAnomaliesServed;
+    private bool _runLostAnyHeart;
+    private WarungEndingType _currentEndingType = WarungEndingType.None;
+    private bool _isPaused;
+    private PembeliController _currentScannerTarget;
+
     // Nyawa Penjual (3 Hati di Kiri Atas) & Status Ending (Win / Game Over)
     private int _currentHealth = 3;
     private float _anomalyUnseatedDangerTimer;
@@ -62,12 +81,14 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private float _heartShakeTimer;
     private bool _isGameOver;
     private bool _isGameWon;
-    private bool _isMainMenuOpen;
+    private bool _isMainMenuOpen = true;
     private float _gameOverElapsedTime;
     private float _gameOverAnimBlend;
     private bool _hasTriggeredEndingPanelTween;
     private GameObject _scoreTextTweenTarget;
     private GameObject _endingPanelTweenTarget;
+    private AudioSource _sfxAudioSource;
+    private AudioClip _suaraNangisClip;
 
     // Status Anomali & Detak Jantung (Efek Merah di Layar)
     private PembeliController _activeThreatAnomaly;
@@ -82,6 +103,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private AudioClip _lubClip;
     private AudioClip _dubClip;
     private bool _playedDubThisBeat;
+    private bool _wasAnomalyThreatActive;
 
     // Status Tahan Tombol E Selama 2 Detik agar Penjual Duduk di ATAS Kursi
     private bool _isPlayerSeated;
@@ -115,21 +137,46 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private static Texture2D _heartFullTex;
     private static Texture2D _heartEmptyTex;
 
-    public bool IsAnomalyThreatActive => !_isGameOver && !_isGameWon && !_isMainMenuOpen && _smoothedDangerLevel > 0.05f && _activeThreatAnomaly != null;
+    public bool IsAnomalyThreatActive => !_isGameOver && !_isGameWon && !_isMainMenuOpen && !_isPaused && _smoothedDangerLevel > 0.05f && _activeThreatAnomaly != null;
     public bool IsCameraOpen => _isCameraOpen;
     public bool IsPlayerSeatedOnChair => _isPlayerSeated;
     public float PlayerSeatedBlend => _playerSeatedBlend;
     public int AnomaliesDetectedCount => _anomaliesDetectedCount;
+    public int AnomaliesServedCount => _anomaliesServedCount;
+    public int FalseAccusationsCount => _falseAccusationsCount;
     public int CurrentHealth => _currentHealth;
     public int MaxHealth => maxHealth;
+    public int CurrentLevel => _currentLevel;
+    public WarungLevelConfig CurrentLevelConfig => GameSaveManager.GetLevelConfig(_currentLevel);
     public bool IsGameOver => _isGameOver;
     public bool IsGameWon => _isGameWon;
     public bool IsMainMenuOpen => _isMainMenuOpen;
+    public bool IsPaused => _isPaused;
     public bool IsEndingActive => _isGameOver || _isGameWon;
+    public WarungEndingType CurrentEndingType => _currentEndingType;
     public float GameOverElapsedTime => _gameOverElapsedTime;
     public float GameOverAnimBlend => _gameOverAnimBlend;
     public PembeliController ActiveThreatAnomaly => _activeThreatAnomaly;
-    public int TotalScorePoints => (PembeliController.TotalPortionsSold * pointsPerPortionSold) + (_anomaliesDetectedCount * pointsPerAnomalyPurged);
+    public PembeliController CurrentScannerTarget => _currentScannerTarget;
+    public float ScannerProgress => _anomalyScanProgress;
+    public float CurrentBpm => _currentBpm;
+    public float HeartbeatPulseValue => _heartbeatPulseValue;
+    public float SmoothedDangerLevel => _smoothedDangerLevel;
+    public float DamageFlashAlpha => _damageFlashAlpha;
+    public float CameraOpenAnim => _cameraOpenAnim;
+    public float CameraFlashAlpha => _cameraFlashAlpha;
+    public float PurgeWaveProgress => _purgeWaveProgress;
+    public float AnomalyDamageRemainSeconds => Mathf.Max(0f, anomalyDamageDelaySeconds - _anomalyUnseatedDangerTimer);
+    public float AnomalyDamageProgress => Mathf.Clamp01(_anomalyUnseatedDangerTimer / Mathf.Max(0.1f, anomalyDamageDelaySeconds));
+    public string SystemBannerText => _systemBannerTimer > 0f ? _systemBannerText : "";
+    public Color SystemBannerColor => _systemBannerColor;
+    public Vector3 CartWindowCenterWorld => _cartWindowCenterXZ;
+    public Vector3 CartFrontDirection => _cartFrontDir;
+    public int TargetPortionsToWin => Mathf.Max(1, targetPortionsToWin);
+    public int ShiftScorePoints => Mathf.Max(0, (PembeliController.TotalPortionsSold * pointsPerPortionSold) + (_anomaliesDetectedCount * pointsPerAnomalyPurged) - (_falseAccusationsCount * 75));
+    public int TotalScorePoints => _carriedScoreBeforeShift + ShiftScorePoints;
+    public int TotalMoneyWithCarry => _carriedMoneyBeforeShift + PembeliController.TotalMoneyEarned;
+    public IReadOnlyList<PembeliController> AllVisitors => _allVisitors;
 
     public bool IsSellerInServiceArea()
     {
@@ -147,6 +194,10 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
     public static bool IsMouseOverRightCameraPanel()
     {
+        if (UnityEngine.EventSystems.EventSystem.current != null &&
+            UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+            return true;
+
         if (Instance == null)
             return false;
 
@@ -169,11 +220,35 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         }
         Instance = this;
         _currentHealth = Mathf.Max(1, maxHealth);
+        _isMainMenuOpen = true;
+        _currentLevelConfig = GameSaveManager.GetLevelConfig(_currentLevel);
 
         EnsureProceduralUiTextures();
         EnsureTweenTargetsCreated();
         EnsureAudioListenerExists();
         SetupMalamBacksoundAndHeartbeatAudio();
+        GameSaveManager.LoadDatabase();
+        EnsureAuxiliarySystems();
+    }
+
+    private void EnsureAuxiliarySystems()
+    {
+        if (GetComponent<PlayerInventorySystem>() == null)
+            gameObject.AddComponent<PlayerInventorySystem>();
+        if (GetComponent<EndingCutsceneController>() == null)
+            gameObject.AddComponent<EndingCutsceneController>();
+        if (GetComponent<WarungUISystem>() == null)
+            gameObject.AddComponent<WarungUISystem>();
+
+        _sfxAudioSource = gameObject.AddComponent<AudioSource>();
+        _sfxAudioSource.playOnAwake = false;
+        _sfxAudioSource.loop = false;
+        _sfxAudioSource.spatialBlend = 0f;
+        _suaraNangisClip = FindAudioClipAnywhere(
+            "suaranangis",
+            "Assets/sound/suaranangis.mp3",
+            "Assets/Resources/Sounds/suaranangis.mp3"
+        );
     }
 
     private void EnsureTweenTargetsCreated()
@@ -261,11 +336,64 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         _hasTriggeredEndingPanelTween = true;
         TriggerEndingPanelScaleFromTween();
 
-        ShowSystemBanner(
-            $"TARGET TERCAPAI ({PembeliController.TotalPortionsSold}/{targetPortionsToWin} PORSI)! KAMU MENANG!",
-            new Color(0.14f, 0.72f, 0.38f, 0.96f),
-            4.5f
+        bool hasSecretClue = PlayerInventorySystem.Instance != null && PlayerInventorySystem.Instance.HasSecretClue;
+
+        // Ending hanya terbuka setelah menyelesaikan minimal 3 malam dalam 1 shift run (bukan tiap malam)
+        if (_currentLevel < NightsPerEndingRun)
+        {
+            _currentEndingType = WarungEndingType.None;
+            GameSaveManager.SaveShiftProgress(
+                GameSaveManager.ActiveSlotIndex,
+                _currentLevel,
+                TotalScorePoints,
+                TotalMoneyWithCarry,
+                PembeliController.TotalPortionsSold,
+                _anomaliesDetectedCount,
+                $"Malam {_currentLevel} Selesai",
+                hasSecretClue,
+                out _
+            );
+            return;
+        }
+
+        int totalAnomaliesInRun = _runCarriedAnomaliesDetected + _anomaliesDetectedCount;
+        int totalFalseInRun = _runTotalFalseAccusations + _falseAccusationsCount;
+        int totalServedInRun = _runTotalAnomaliesServed + _anomaliesServedCount;
+
+        bool qualifiesSecret = !_runLostAnyHeart &&
+                               _currentHealth >= maxHealth &&
+                               totalServedInRun == 0 &&
+                               totalFalseInRun == 0 &&
+                               totalAnomaliesInRun >= 1 &&
+                               hasSecretClue;
+
+        _currentEndingType = qualifiesSecret ? WarungEndingType.Secret : WarungEndingType.Happy;
+        GameSaveManager.UnlockEnding(_currentEndingType);
+
+        string endingLabel = _currentEndingType == WarungEndingType.Secret ? "Secret Ending" : "Happy Ending";
+        GameSaveManager.SaveShiftProgress(
+            GameSaveManager.ActiveSlotIndex,
+            _currentLevel,
+            TotalScorePoints,
+            TotalMoneyWithCarry,
+            PembeliController.TotalPortionsSold,
+            _anomaliesDetectedCount,
+            endingLabel,
+            hasSecretClue,
+            out _
         );
+
+        Vector3 sellerPos = _penjualTransform != null ? _penjualTransform.position : _cartWindowCenterXZ;
+        if (EndingCutsceneController.Instance != null)
+        {
+            EndingCutsceneController.Instance.StartEndingCutscene(
+                _currentEndingType,
+                _cartWindowCenterXZ,
+                _cartFrontDir,
+                sellerPos,
+                isArchiveReplay: false
+            );
+        }
     }
 
     private void EnsureAudioListenerExists()
@@ -294,7 +422,10 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         RefreshSceneReferences();
         DiscoverPlasticChairsAndTables();
         EnsureAllBuyersAndAnomaliesPresent();
+        ApplyLevelConfig(_currentLevel);
+        SecretClueItem.EnsureInScene(_cartWindowCenterXZ, _cartFrontDir, _penjualTransform);
         InitializeRandomArrivalSchedule();
+        GameSaveManager.ApplyAudioAndCameraSettings();
     }
 
     public void RegisterVisitor(PembeliController visitor)
@@ -493,20 +624,45 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (!hasP3)
             SpawnRuntimeCloneVisitor(buyerTemplate, "Pembeli3", 3, isAnomaly: false, new Vector3(-2725f, 221f, -1070f));
 
-        // Pastikan ada 2 Anomali (Anomali1 & Anomali2)
+        // Pastikan ada 2 Anomali asli (Anomali1 & Anomali2) dan 2 Anomali Menyamar (berpenampilan manusia)
+        _overtAnomalies.Clear();
+        _disguisedAnomalies.Clear();
+
+        foreach (PembeliController v in _allVisitors)
+        {
+            if (v != null && v.IsAnomaly)
+                _overtAnomalies.Add(v);
+        }
+
         PembeliController anomSource = anomalyTemplate != null ? anomalyTemplate : buyerTemplate;
         if (anomalyCount < 1)
         {
-            SpawnRuntimeCloneVisitor(anomSource, "Anomali1", 91, isAnomaly: true, new Vector3(-2840f, 221f, -1045f));
+            PembeliController a1 = SpawnRuntimeCloneVisitor(anomSource, "Anomali1", 91, isAnomaly: true, new Vector3(-2840f, 221f, -1045f));
+            if (a1 != null) _overtAnomalies.Add(a1);
             anomalyCount++;
         }
         if (anomalyCount < 2)
         {
-            SpawnRuntimeCloneVisitor(anomSource, "Anomali2", 92, isAnomaly: true, new Vector3(-2960f, 221f, -1095f));
+            PembeliController a2 = SpawnRuntimeCloneVisitor(anomSource, "Anomali2", 92, isAnomaly: true, new Vector3(-2960f, 221f, -1095f));
+            if (a2 != null) _overtAnomalies.Add(a2);
+        }
+
+        // Buat 2 clone manusia yang berfungsi sebagai Anomali Menyamar (alias 4 & 5 agar tidak bentrok nomor antrean)
+        PembeliController d1 = SpawnRuntimeCloneVisitor(buyerTemplate, "DisguisedAnomali1", 93, isAnomaly: true, new Vector3(-2880f, 221f, -1030f));
+        if (d1 != null)
+        {
+            d1.ConfigureDisguisedAnomalyCapability(4);
+            _disguisedAnomalies.Add(d1);
+        }
+        PembeliController d2 = SpawnRuntimeCloneVisitor(buyerTemplate, "DisguisedAnomali2", 94, isAnomaly: true, new Vector3(-2920f, 221f, -1075f));
+        if (d2 != null)
+        {
+            d2.ConfigureDisguisedAnomalyCapability(5);
+            _disguisedAnomalies.Add(d2);
         }
     }
 
-    private void SpawnRuntimeCloneVisitor(PembeliController template, string objName, int number, bool isAnomaly, Vector3 spawnPos)
+    private PembeliController SpawnRuntimeCloneVisitor(PembeliController template, string objName, int number, bool isAnomaly, Vector3 spawnPos)
     {
         GameObject clone = Instantiate(template.gameObject, spawnPos, template.transform.rotation);
         clone.name = objName;
@@ -517,6 +673,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             ctrl.SetCustomSpawnPosition(spawnPos);
             RegisterVisitor(ctrl);
         }
+        return ctrl;
     }
 
     private void InitializeRandomArrivalSchedule()
@@ -585,10 +742,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         if (_isMainMenuOpen)
         {
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space))
-            {
-                StartGameplayFromMainMenu();
-            }
+            StopAllAnomalyAudioImmediate();
+            _wasAnomalyThreatActive = false;
             return;
         }
 
@@ -598,25 +753,10 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             if (_isGameOver)
             {
                 _gameOverAnimBlend = Mathf.MoveTowards(_gameOverAnimBlend, 1f, dt * 1.15f);
-                if (!_hasTriggeredEndingPanelTween && _gameOverElapsedTime >= 0.35f)
-                {
-                    _hasTriggeredEndingPanelTween = true;
-                    TriggerEndingPanelScaleFromTween();
-                }
             }
 
-            if (_heartbeatAudioSource != null && _heartbeatAudioSource.isPlaying)
-            {
-                _heartbeatAudioSource.Stop();
-            }
-            if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.Return))
-            {
-                RestartAfterGameOver();
-            }
-            else if (Input.GetKeyDown(KeyCode.M) || Input.GetKeyDown(KeyCode.Escape))
-            {
-                BackToMainMenu();
-            }
+            StopAllAnomalyAudioImmediate();
+            _wasAnomalyThreatActive = false;
             return;
         }
         else if (_gameOverAnimBlend > 0f)
@@ -625,11 +765,27 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             _gameOverElapsedTime = 0f;
         }
 
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (WarungUISystem.Instance != null && WarungUISystem.Instance.IsModalOpen)
+                return;
+            TogglePauseMenu();
+            return;
+        }
+
+        if (_isPaused)
+        {
+            StopAllAnomalyAudioImmediate();
+            _wasAnomalyThreatActive = false;
+            return;
+        }
+
         UpdateRandomVisitorDispatcher(dt);
         CleanupQueueAtGerobak();
         UpdateAnomalyProximityAndHeartbeat(dt);
         UpdateAnomalyHealthDamage(dt);
         UpdateSeatToggleInput();
+        UpdateUnifiedInteractInput();
         UpdateCameraDetectorSystem(dt);
     }
 
@@ -662,7 +818,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         }
 
         List<PembeliController> readyBuyers = new List<PembeliController>();
-        List<PembeliController> readyAnomalies = new List<PembeliController>();
+        List<PembeliController> readyOvertAnomalies = new List<PembeliController>();
+        List<PembeliController> readyDisguisedAnomalies = new List<PembeliController>();
 
         for (int i = 0; i < _allVisitors.Count; i++)
         {
@@ -670,30 +827,38 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             if (v == null || !v.IsReadyInWaitingPool)
                 continue;
 
-            if (v.IsAnomaly)
-                readyAnomalies.Add(v);
-            else
+            if (!v.IsAnomaly)
                 readyBuyers.Add(v);
+            else if (_disguisedAnomalies.Contains(v))
+                readyDisguisedAnomalies.Add(v);
+            else
+                readyOvertAnomalies.Add(v);
         }
 
         bool anomalyCooldownFinished = Time.time >= _nextAnomalyDispatchTime;
+        bool hasAnyAnomalyReady = readyOvertAnomalies.Count > 0 || readyDisguisedAnomalies.Count > 0;
         bool shouldSpawnAnomaly = anomalyCooldownFinished &&
                                   !anomalyCurrentlyActive &&
-                                  readyAnomalies.Count > 0 &&
+                                  hasAnyAnomalyReady &&
                                   (_buyersDispatchedSinceLastAnomaly >= 2
-                                      ? Random.value < 0.70f
-                                      : Random.value < 0.36f);
+                                      ? Random.value < 0.72f
+                                      : Random.value < 0.40f);
 
         if (shouldSpawnAnomaly)
         {
-            PembeliController pickedAnomaly = readyAnomalies[Random.Range(0, readyAnomalies.Count)];
-            if (readyAnomalies.Count > 1 && pickedAnomaly.BuyerNumber == _lastDispatchedAnomalyIndex)
+            WarungLevelConfig cfg = CurrentLevelConfig;
+            bool pickDisguised = readyDisguisedAnomalies.Count > 0 &&
+                                 (readyOvertAnomalies.Count == 0 || Random.value < cfg.disguisedAnomalyChance);
+            List<PembeliController> pool = pickDisguised ? readyDisguisedAnomalies : readyOvertAnomalies;
+
+            PembeliController pickedAnomaly = pool[Random.Range(0, pool.Count)];
+            if (pool.Count > 1 && pickedAnomaly.BuyerNumber == _lastDispatchedAnomalyIndex)
             {
-                for (int i = 0; i < readyAnomalies.Count; i++)
+                for (int i = 0; i < pool.Count; i++)
                 {
-                    if (readyAnomalies[i].BuyerNumber != _lastDispatchedAnomalyIndex)
+                    if (pool[i].BuyerNumber != _lastDispatchedAnomalyIndex)
                     {
-                        pickedAnomaly = readyAnomalies[i];
+                        pickedAnomaly = pool[i];
                         break;
                     }
                 }
@@ -703,7 +868,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             pickedAnomaly.DispatchToGerobakNow();
             _buyersDispatchedSinceLastAnomaly = 0;
             _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
-            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.2f, maxArrivalInterval + 1.5f);
+            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.0f, maxArrivalInterval + 1.2f);
             return;
         }
 
@@ -727,14 +892,15 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             _buyersDispatchedSinceLastAnomaly++;
             _nextDispatchTimer = Random.Range(minArrivalInterval, maxArrivalInterval);
         }
-        else if (anomalyCooldownFinished && !anomalyCurrentlyActive && readyAnomalies.Count > 0)
+        else if (anomalyCooldownFinished && !anomalyCurrentlyActive && hasAnyAnomalyReady)
         {
-            PembeliController pickedAnomaly = readyAnomalies[Random.Range(0, readyAnomalies.Count)];
+            List<PembeliController> pool = readyDisguisedAnomalies.Count > 0 ? readyDisguisedAnomalies : readyOvertAnomalies;
+            PembeliController pickedAnomaly = pool[Random.Range(0, pool.Count)];
             _lastDispatchedAnomalyIndex = pickedAnomaly.BuyerNumber;
             pickedAnomaly.DispatchToGerobakNow();
             _buyersDispatchedSinceLastAnomaly = 0;
             _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
-            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.2f, maxArrivalInterval + 1.5f);
+            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.0f, maxArrivalInterval + 1.2f);
         }
         else
         {
@@ -886,7 +1052,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         for (int i = 0; i < _allVisitors.Count; i++)
         {
             PembeliController v = _allVisitors[i];
-            if (v == null || !v.IsAnomaly || !v.IsAnomalyApproachingOrAtGerobak)
+            if (v == null || !v.IsOvertThreatAnomaly)
                 continue;
 
             float distToCart = Vector3.Distance(v.transform.position, _cartWindowCenterXZ);
@@ -900,20 +1066,36 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             }
         }
 
-        if (_activeThreatAnomaly != null)
+        bool isThreatNow = _activeThreatAnomaly != null;
+
+        if (isThreatNow && !_wasAnomalyThreatActive)
+        {
+            // Mainkan efek suara anomali hanya saat event anomali benar-benar dimulai
+            if (_sfxAudioSource != null && _suaraNangisClip != null)
+            {
+                _sfxAudioSource.clip = _suaraNangisClip;
+                _sfxAudioSource.loop = false;
+                _sfxAudioSource.volume = 0.72f;
+                _sfxAudioSource.Stop();
+                _sfxAudioSource.Play();
+            }
+        }
+        _wasAnomalyThreatActive = isThreatNow;
+
+        if (isThreatNow)
         {
             float effectiveMaxDist = Mathf.Max(anomalyTriggerDistance, 1400f);
             float normalizedProximity = 1f - Mathf.Clamp01((closestAnomalyDist - 125f) / Mathf.Max(1f, effectiveMaxDist - 125f));
             _anomalyDangerLevel = Mathf.Clamp(0.32f + normalizedProximity * 0.68f, 0.32f, 1f);
+            _smoothedDangerLevel = Mathf.MoveTowards(_smoothedDangerLevel, _anomalyDangerLevel, dt * 1.45f);
         }
         else
         {
             _anomalyDangerLevel = 0f;
+            _smoothedDangerLevel = Mathf.MoveTowards(_smoothedDangerLevel, 0f, dt * 4.5f);
         }
 
-        _smoothedDangerLevel = Mathf.MoveTowards(_smoothedDangerLevel, _anomalyDangerLevel, dt * 0.85f);
-
-        if (_smoothedDangerLevel > 0.02f)
+        if (isThreatNow && _smoothedDangerLevel > 0.02f)
         {
             _currentBpm = Mathf.Lerp(82f, 152f, _smoothedDangerLevel);
             float beatsPerSecond = _currentBpm / 60f;
@@ -958,10 +1140,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         {
             _currentBpm = 72f;
             _heartbeatPulseValue = 0f;
-            if (_heartbeatAudioSource != null && _heartbeatAudioSource.isPlaying)
-            {
-                _heartbeatAudioSource.Stop();
-            }
+            // Begitu event anomali selesai, hentikan seluruh sound effect anomali segera
+            StopAllAnomalyAudioImmediate();
             if (Camera.main != null)
             {
                 ThirdPersonCamera tpc = Camera.main.GetComponent<ThirdPersonCamera>();
@@ -971,6 +1151,14 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                 }
             }
         }
+    }
+
+    private void StopAllAnomalyAudioImmediate()
+    {
+        if (_heartbeatAudioSource != null && _heartbeatAudioSource.isPlaying)
+            _heartbeatAudioSource.Stop();
+        if (_sfxAudioSource != null && _sfxAudioSource.isPlaying)
+            _sfxAudioSource.Stop();
     }
 
     private void UpdateAnomalyHealthDamage(float dt)
@@ -995,6 +1183,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private void ApplyAnomalyDamageToSeller()
     {
         _currentHealth = Mathf.Max(0, _currentHealth - 1);
+        _runLostAnyHeart = true;
         _damageFlashAlpha = 0.95f;
         _heartShakeTimer = 0.85f;
 
@@ -1002,41 +1191,219 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         {
             _isGameOver = true;
             _isGameWon = false;
+            _currentEndingType = WarungEndingType.Bad;
             _gameOverElapsedTime = 0f;
             _gameOverAnimBlend = 0.05f;
             _hasTriggeredEndingPanelTween = false;
             _isCameraOpen = false;
-            ShowSystemBanner(
-                "NYAWA PENJUAL HABIS! Penjual Tumbang Terkena Serangan Anomali!",
-                new Color(0.75f, 0.05f, 0.08f, 0.96f),
-                5.0f
-            );
+            GameSaveManager.UnlockEnding(WarungEndingType.Bad);
+
+            Vector3 sellerPos = _penjualTransform != null ? _penjualTransform.position : _cartWindowCenterXZ;
+            if (EndingCutsceneController.Instance != null)
+            {
+                EndingCutsceneController.Instance.StartEndingCutscene(
+                    WarungEndingType.Bad,
+                    _cartWindowCenterXZ,
+                    _cartFrontDir,
+                    sellerPos,
+                    isArchiveReplay: false
+                );
+            }
         }
         else
         {
             ShowSystemBanner(
-                $"DARAH BERKURANG (-1 HATI)! Tekan [E] untuk duduk di kursi! (Sisa: {_currentHealth}/{maxHealth})",
-                new Color(0.88f, 0.08f, 0.12f, 0.96f),
+                GameLocalization.L(
+                    $"Darah berkurang (-1 Hati). Duduk di kursi [E] saat ancaman muncul! (Sisa: {_currentHealth}/{maxHealth})",
+                    $"Health lost (-1 Heart). Sit on a chair [E] when danger nears! (Left: {_currentHealth}/{maxHealth})"),
+                new Color(0.79f, 0.19f, 0.17f, 0.96f),
                 3.4f
             );
         }
     }
 
+    public void ApplyLevelConfig(int levelNumber)
+    {
+        _currentLevel = Mathf.Max(1, levelNumber);
+        _currentLevelConfig = GameSaveManager.GetLevelConfig(_currentLevel);
+        targetPortionsToWin = _currentLevelConfig.targetPortions;
+        minArrivalInterval = _currentLevelConfig.minBuyerInterval;
+        maxArrivalInterval = _currentLevelConfig.maxBuyerInterval;
+        minAnomalyInterval = _currentLevelConfig.minAnomalyInterval;
+        maxAnomalyInterval = _currentLevelConfig.maxAnomalyInterval;
+        anomalyDamageDelaySeconds = _currentLevelConfig.anomalyDamageDelay;
+        anomalyScanDuration = _currentLevelConfig.scannerDuration;
+    }
+
+    public void RefreshDifficultyForCurrentLevel()
+    {
+        ApplyLevelConfig(_currentLevel);
+    }
+
+    public void StartNewShiftFromMenu(int slotIndex)
+    {
+        GameSaveManager.StartNewGameInSlot(slotIndex, out _);
+        _carriedScoreBeforeShift = 0;
+        _carriedMoneyBeforeShift = 0;
+        _runCarriedAnomaliesDetected = 0;
+        _runTotalFalseAccusations = 0;
+        _runTotalAnomaliesServed = 0;
+        _runLostAnyHeart = false;
+        ApplyLevelConfig(1);
+        _isMainMenuOpen = false;
+        _isPaused = false;
+        RestartShiftInternal(restoreSecretClue: false);
+    }
+
+    public void ContinueFromSaveSlot(int slotIndex)
+    {
+        GameSaveManager.SetActiveSlot(slotIndex);
+        WarungSaveSlotData slot = GameSaveManager.GetSlot(slotIndex);
+        if (!slot.hasData)
+        {
+            StartNewShiftFromMenu(slotIndex);
+            return;
+        }
+
+        _carriedScoreBeforeShift = slot.totalScore;
+        _carriedMoneyBeforeShift = slot.totalMoney;
+        _runCarriedAnomaliesDetected = slot.totalAnomaliesPurgedLifetime;
+        _runTotalFalseAccusations = 0;
+        _runTotalAnomaliesServed = 0;
+        _runLostAnyHeart = false;
+        ApplyLevelConfig(slot.currentLevel);
+        _isMainMenuOpen = false;
+        _isPaused = false;
+        RestartShiftInternal(restoreSecretClue: slot.secretClueCollectedInShift);
+    }
+
+    public void AdvanceToNextLevel()
+    {
+        _carriedScoreBeforeShift = TotalScorePoints;
+        _carriedMoneyBeforeShift = TotalMoneyWithCarry;
+        _runCarriedAnomaliesDetected += _anomaliesDetectedCount;
+        _runTotalFalseAccusations += _falseAccusationsCount;
+        _runTotalAnomaliesServed += _anomaliesServedCount;
+
+        ApplyLevelConfig(_currentLevel + 1);
+        bool keepClue = PlayerInventorySystem.Instance != null && PlayerInventorySystem.Instance.HasSecretClue;
+        GameSaveManager.SaveShiftProgress(
+            GameSaveManager.ActiveSlotIndex,
+            _currentLevel,
+            _carriedScoreBeforeShift,
+            _carriedMoneyBeforeShift,
+            0,
+            0,
+            $"Malam {_currentLevel}",
+            keepClue,
+            out _
+        );
+        RestartShiftInternal(restoreSecretClue: keepClue);
+    }
+
+    public void ReplayEndingCutsceneFromArchive(WarungEndingType endingType)
+    {
+        if (EndingCutsceneController.Instance == null)
+            return;
+
+        _isMainMenuOpen = false;
+        _isPaused = false;
+        _isGameOver = endingType == WarungEndingType.Bad;
+        _isGameWon = endingType != WarungEndingType.Bad;
+        _currentEndingType = endingType;
+
+        Vector3 sellerPos = _penjualTransform != null ? _penjualTransform.position : _cartWindowCenterXZ;
+        EndingCutsceneController.Instance.StartEndingCutscene(
+            endingType,
+            _cartWindowCenterXZ,
+            _cartFrontDir,
+            sellerPos,
+            isArchiveReplay: true
+        );
+    }
+
+    public void TogglePauseMenu()
+    {
+        if (_isMainMenuOpen || IsEndingActive)
+            return;
+        _isPaused = !_isPaused;
+    }
+
+    public void ResumeFromPause()
+    {
+        _isPaused = false;
+    }
+
+    public bool SaveCurrentShiftToSlot(int slotIndex, out string errorMessage)
+    {
+        bool hasClue = PlayerInventorySystem.Instance != null && PlayerInventorySystem.Instance.HasSecretClue;
+        return GameSaveManager.SaveShiftProgress(
+            slotIndex,
+            _currentLevel,
+            TotalScorePoints,
+            TotalMoneyWithCarry,
+            PembeliController.TotalPortionsSold,
+            _anomaliesDetectedCount,
+            $"Malam {_currentLevel} (Berjalan)",
+            hasClue,
+            out errorMessage
+        );
+    }
+
+    public void QuitGame()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+
     public void RestartAfterGameOver()
     {
+        RestartShiftInternal(restoreSecretClue: false);
+    }
+
+    public void ReplayCurrentLevel()
+    {
+        RestartShiftInternal(restoreSecretClue: false);
+    }
+
+    private void RestartShiftInternal(bool restoreSecretClue)
+    {
+        if (EndingCutsceneController.Instance != null)
+            EndingCutsceneController.Instance.StopCutscene();
+
         _currentHealth = maxHealth;
         _isGameOver = false;
         _isGameWon = false;
         _isMainMenuOpen = false;
+        _isPaused = false;
+        _currentEndingType = WarungEndingType.None;
         _hasTriggeredEndingPanelTween = false;
         _gameOverElapsedTime = 0f;
         _gameOverAnimBlend = 0f;
         _anomaliesDetectedCount = 0;
+        _anomaliesServedCount = 0;
+        _falseAccusationsCount = 0;
+        _currentScannerTarget = null;
+        _anomalyScanProgress = 0f;
+        _isCameraOpen = false;
         PembeliController.ResetAllSalesAndScoreStats();
         _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
         _anomalyUnseatedDangerTimer = 0f;
         _damageFlashAlpha = 0f;
         _isPlayerSeated = false;
+
+        if (PlayerInventorySystem.Instance != null)
+            PlayerInventorySystem.Instance.ResetForNewShift(restoreSecretClue);
+
+        if (_sateController != null)
+            _sateController.ResetGrillForNewShift();
+
+        SecretClueItem clue = SecretClueItem.EnsureInScene(_cartWindowCenterXZ, _cartFrontDir, _penjualTransform);
+        if (clue != null)
+            clue.ResetForShift(restoreSecretClue);
 
         if (_activeThreatAnomaly != null)
         {
@@ -1046,6 +1413,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         _anomalyDangerLevel = 0f;
         _smoothedDangerLevel = 0f;
+        _wasAnomalyThreatActive = false;
+        StopAllAnomalyAudioImmediate();
 
         if (_penjualTransform != null && _hasSavedPenjualStandingPos)
         {
@@ -1058,32 +1427,36 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         TriggerScorePunchScaleTween();
 
         ShowSystemBanner(
-            "PERMAINAN DIMULAI ULANG — Nyawa Penjual Penuh (3 Hati) & Skor Direset!",
-            new Color(0.16f, 0.68f, 0.35f, 0.95f),
-            2.6f
+            GameLocalization.L(
+                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} dimulai. Target: {targetPortionsToWin} porsi.",
+                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} started. Target: {targetPortionsToWin} orders."),
+            new Color(0.16f, 0.56f, 0.36f, 0.95f),
+            2.8f
         );
     }
 
     public void BackToMainMenu()
     {
+        if (EndingCutsceneController.Instance != null)
+            EndingCutsceneController.Instance.StopCutscene();
+
         _isMainMenuOpen = true;
+        _isPaused = false;
         _isGameOver = false;
         _isGameWon = false;
         _isCameraOpen = false;
+        _currentEndingType = WarungEndingType.None;
         _gameOverElapsedTime = 0f;
         _gameOverAnimBlend = 0f;
         _hasTriggeredEndingPanelTween = false;
-        if (_heartbeatAudioSource != null && _heartbeatAudioSource.isPlaying)
-        {
-            _heartbeatAudioSource.Stop();
-        }
+        StopAllAnomalyAudioImmediate();
+        _wasAnomalyThreatActive = false;
         TriggerEndingPanelScaleFromTween();
     }
 
     public void StartGameplayFromMainMenu()
     {
-        _isMainMenuOpen = false;
-        RestartAfterGameOver();
+        StartNewShiftFromMenu(GameSaveManager.ActiveSlotIndex);
     }
 
     private void UpdateSeatToggleInput()
@@ -1122,7 +1495,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                         out _, out _))
                     ExecuteSitOnChairAction();
                 else
-                    ShowSystemBanner("DEKATI KURSI UNTUK DUDUK", new Color(0.82f, 0.48f, 0.12f, 0.95f), 2f);
+                    ShowSystemBanner(
+                        GameLocalization.L("DEKATI KURSI UNTUK DUDUK", "MOVE CLOSER TO A CHAIR TO SIT"),
+                        new Color(0.82f, 0.48f, 0.12f, 0.95f), 2f);
             }
         }
     }
@@ -1149,7 +1524,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         _anomalyUnseatedDangerTimer = 0f;
 
         ShowSystemBanner(
-            "PENJUAL DUDUK — Tekan [E] lagi untuk berdiri",
+            GameLocalization.L(
+                "PENJUAL DUDUK - Tekan [E] lagi untuk berdiri",
+                "SEATED SAFE - Press [E] again to stand up"),
             new Color(0.14f, 0.68f, 0.38f, 0.95f),
             3.2f
         );
@@ -1158,7 +1535,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     public void StandUpPenjualFromChair()
     {
         _isPlayerSeated = false;
-        ShowSystemBanner("PENJUAL BERDIRI", new Color(0.14f, 0.42f, 0.68f, 0.95f), 1.8f);
+        ShowSystemBanner(
+            GameLocalization.L("PENJUAL BERDIRI", "STANDING UP"),
+            new Color(0.14f, 0.42f, 0.68f, 0.95f), 1.8f);
     }
 
     private bool TryFindNearbyChair(Vector3 sellerOrigin, out Transform nearestChair, out float nearestDistance)
@@ -1186,6 +1565,318 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         return nearestChair != null && nearestDistance <= chairInteractionDistance;
     }
 
+    private void UpdateUnifiedInteractInput()
+    {
+        if (!Input.GetKeyDown(KeyCode.F))
+            return;
+
+        PlayerInventorySystem.SlotKind activeSlot = PlayerInventorySystem.Instance != null
+            ? PlayerInventorySystem.Instance.ActiveSlot
+            : PlayerInventorySystem.SlotKind.SateMatang;
+
+        // 1. Jika sedang memegang Kamera Bio-Scanner atau viewfinder aktif -> aksi [F] khusus Kamera (tidak bisa ambil/kasih sate)
+        if (_isCameraOpen || activeSlot == PlayerInventorySystem.SlotKind.KameraDetektor)
+        {
+            if (!_isCameraOpen)
+                ToggleAnomalyCamera();
+            else
+                TryManualPurgeOrScanButton();
+            return;
+        }
+
+        if (SecretClueItem.Instance != null && SecretClueItem.Instance.IsSellerNearOrLooking())
+        {
+            if (SecretClueItem.Instance.TryCollect())
+            {
+                string clueTitle = GameLocalization.L("Catatan Pengunjung Ke-0", "Visitor Zero Note");
+                ShowSystemBanner(
+                    GameLocalization.L(
+                        $"Item Rahasia Masuk Inventory: {clueTitle}",
+                        $"Secret Item Added to Inventory: {clueTitle}"),
+                    new Color(0.88f, 0.48f, 0.16f, 0.95f),
+                    3.0f
+                );
+                return;
+            }
+        }
+
+        PembeliController front = PembeliController.GetFrontActiveBuyer();
+        bool frontAtCounter = front != null && front.IsPlayerAtCounterForOrder;
+        bool hoveringGrill = _sateController != null && _sateController.IsHoveringSateOrGrill;
+        bool nearGrill = _sateController != null && _sateController.IsNearSateGrill;
+
+        // 2. Jika memegang Bara Torch [2] -> hanya menyalakan/mematikan bara panggangan (atau terima pesanan lisan)
+        if (activeSlot == PlayerInventorySystem.SlotKind.PemantikBara)
+        {
+            if ((hoveringGrill || nearGrill) && _sateController != null && _sateController.TryToggleTorchFromHeldItem())
+                return;
+            if (frontAtCounter)
+            {
+                if (front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+                {
+                    front.AcceptOrder();
+                    return;
+                }
+                if (front.CurrentState == PembeliController.BuyerState.WaitingForSate)
+                {
+                    ShowSystemBanner(
+                        GameLocalization.L("Sedang memegang Bara Torch. Pilih [1] Sate untuk menyerahkan!", "Holding Grill Torch. Press [1] Satay to serve!"),
+                        new Color(0.88f, 0.48f, 0.16f, 0.95f), 2.2f);
+                    return;
+                }
+            }
+            return;
+        }
+
+        // 3. Jika memegang Catatan Rahasia [4] -> tidak bisa memasak atau menyerahkan sate
+        if (activeSlot == PlayerInventorySystem.SlotKind.CatatanRahasia)
+        {
+            if (frontAtCounter && front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+            {
+                front.AcceptOrder();
+                return;
+            }
+            if (hoveringGrill || nearGrill || frontAtCounter)
+            {
+                ShowSystemBanner(
+                    GameLocalization.L("Sedang memegang Catatan. Pilih [1] Sate atau [2] Bara Torch!", "Holding Note. Select [1] Satay or [2] Grill Torch!"),
+                    new Color(0.88f, 0.48f, 0.16f, 0.95f), 2.2f);
+            }
+            return;
+        }
+
+        // 4. Hanya saat memegang Slot [1] Sate Matang -> ambil/isi ulang sate di panggangan & serahkan ke pembeli
+        if (hoveringGrill && _sateController != null)
+        {
+            if (_sateController.TryHandleFInteraction())
+                return;
+        }
+
+        if (frontAtCounter)
+        {
+            if (front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+            {
+                front.AcceptOrder();
+                return;
+            }
+
+            if (front.CurrentState == PembeliController.BuyerState.WaitingForSate)
+            {
+                int taken = _sateController != null ? _sateController.TakenSateCount : 0;
+                if (taken >= front.OrderedSkewerCount)
+                {
+                    front.ServeSateToBuyer();
+                    return;
+                }
+                if (nearGrill && _sateController != null && _sateController.TryHandleFInteraction())
+                {
+                    return;
+                }
+                front.ServeSateToBuyer();
+                return;
+            }
+        }
+
+        if (nearGrill && _sateController != null)
+        {
+            _sateController.TryHandleFInteraction();
+        }
+    }
+
+    public string GetCurrentFContextPrompt()
+    {
+        PlayerInventorySystem.SlotKind activeSlot = PlayerInventorySystem.Instance != null
+            ? PlayerInventorySystem.Instance.ActiveSlot
+            : PlayerInventorySystem.SlotKind.SateMatang;
+
+        if (_isCameraOpen || activeSlot == PlayerInventorySystem.SlotKind.KameraDetektor)
+        {
+            if (!_isCameraOpen)
+                return GameLocalization.L("[F] Buka Bio-Scanner", "[F] Open Bio-Scanner");
+            return _currentScannerTarget != null
+                ? GameLocalization.L("[F] Pindai Target", "[F] Scan Target")
+                : GameLocalization.L("Arahkan ke Pengunjung", "Aim at Visitor");
+        }
+
+        if (SecretClueItem.Instance != null && SecretClueItem.Instance.IsSellerNearOrLooking())
+            return GameLocalization.L("[F] Ambil Catatan", "[F] Take Note");
+
+        PembeliController front = PembeliController.GetFrontActiveBuyer();
+        bool frontAtCounter = front != null && front.IsPlayerAtCounterForOrder;
+        bool hoveringGrill = _sateController != null && _sateController.IsHoveringSateOrGrill;
+        bool nearGrill = _sateController != null && _sateController.IsNearSateGrill;
+
+        if (activeSlot == PlayerInventorySystem.SlotKind.PemantikBara)
+        {
+            if ((hoveringGrill || nearGrill) && _sateController != null)
+                return _sateController.GetContextualFPrompt();
+            if (frontAtCounter)
+            {
+                if (front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+                    return GameLocalization.L("[F] Terima Pesanan", "[F] Accept Order");
+                if (front.CurrentState == PembeliController.BuyerState.WaitingForSate)
+                    return GameLocalization.L("Pilih [1] Sate", "Select [1] Satay");
+            }
+            return "";
+        }
+
+        if (activeSlot == PlayerInventorySystem.SlotKind.CatatanRahasia)
+        {
+            if (frontAtCounter && front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+                return GameLocalization.L("[F] Terima Pesanan", "[F] Accept Order");
+            if (frontAtCounter && front.CurrentState == PembeliController.BuyerState.WaitingForSate)
+                return GameLocalization.L("Pilih [1] Sate", "Select [1] Satay");
+            if (hoveringGrill || nearGrill)
+                return GameLocalization.L("Pilih [1] Sate / [2] Bara", "Use [1] Satay / [2] Torch");
+            return "";
+        }
+
+        if (hoveringGrill && _sateController != null)
+            return _sateController.GetContextualFPrompt();
+
+        if (frontAtCounter)
+        {
+            if (front.CurrentState == PembeliController.BuyerState.GreetingAndOrdering)
+                return GameLocalization.L("[F] Terima Pesanan", "[F] Accept Order");
+
+            if (front.CurrentState == PembeliController.BuyerState.WaitingForSate)
+            {
+                int taken = _sateController != null ? _sateController.TakenSateCount : 0;
+                if (taken >= front.OrderedSkewerCount)
+                    return GameLocalization.L($"[F] Serahkan {front.OrderedSkewerCount} Sate", $"[F] Serve {front.OrderedSkewerCount} Satay");
+                if (nearGrill && _sateController != null)
+                    return _sateController.GetContextualFPrompt();
+                return GameLocalization.L($"Perlu {front.OrderedSkewerCount} Sate ({taken}/{front.OrderedSkewerCount})", $"Need {front.OrderedSkewerCount} Satay ({taken}/{front.OrderedSkewerCount})");
+            }
+        }
+
+        if (nearGrill && _sateController != null)
+            return _sateController.GetContextualFPrompt();
+
+        return "";
+    }
+
+    public void OnPlayerServedDisguisedAnomaly(PembeliController disguised)
+    {
+        _anomaliesServedCount++;
+        _damageFlashAlpha = 0.95f;
+
+        if (_sfxAudioSource != null && _suaraNangisClip != null)
+        {
+            _sfxAudioSource.clip = _suaraNangisClip;
+            _sfxAudioSource.loop = false;
+            _sfxAudioSource.volume = 0.85f;
+            _sfxAudioSource.Stop();
+            _sfxAudioSource.Play();
+        }
+
+        if (disguised != null)
+        {
+            Vector3 pos = disguised.transform.position;
+            Quaternion rot = disguised.transform.rotation;
+            disguised.PutInWaitingPool(8f);
+            SummonOvertAnomalyAt(pos, rot, fleeImmediately: false);
+        }
+
+        ShowSystemBanner(
+            GameLocalization.L(
+                "JEBAKAN ANOMALI! Pelanggan itu ternyata anomali menyamar (-1 Hati)!",
+                "ANOMALY TRAP! That customer was a disguised anomaly (-1 Heart)!"),
+            new Color(0.79f, 0.16f, 0.16f, 0.96f),
+            3.6f
+        );
+        ApplyAnomalyDamageToSeller();
+    }
+
+    public void OnDisguisedAnomalyDroppedDisguise(PembeliController disguised)
+    {
+        if (disguised == null)
+            return;
+
+        int num = disguised.DisplayBuyerNumber;
+        Vector3 pos = disguised.transform.position;
+        Quaternion rot = disguised.transform.rotation;
+
+        if (SummonOvertAnomalyAt(pos, rot, fleeImmediately: false))
+        {
+            disguised.PutInWaitingPool(8f);
+        }
+        else
+        {
+            LeaveGerobakQueue(disguised);
+            disguised.ForceConvertToOvertThreatInPlace();
+        }
+
+        ShowSystemBanner(
+            GameLocalization.L(
+                $"KESABARAN HABIS! Pembeli {num} menampakkan wujud anomali! Duduk [E] atau Scan [C]!",
+                $"PATIENCE LOST! Customer {num} dropped its disguise! Sit [E] or Scan [C]!"),
+            new Color(0.84f, 0.24f, 0.18f, 0.96f),
+            3.4f
+        );
+    }
+
+    public void OnOvertAnomalyLeftWithoutPurge(PembeliController anomaly)
+    {
+        PembeliController scaredCustomer = null;
+        for (int i = 0; i < _activeQueueAtGerobak.Count; i++)
+        {
+            PembeliController cand = _activeQueueAtGerobak[i];
+            if (cand != null && cand != anomaly && !cand.IsAnomaly && cand.IsVisibleInScene)
+            {
+                scaredCustomer = cand;
+                break;
+            }
+        }
+
+        if (scaredCustomer != null)
+        {
+            int num = scaredCustomer.DisplayBuyerNumber;
+            scaredCustomer.FleeScaredByAnomaly();
+            ShowSystemBanner(
+                GameLocalization.L(
+                    $"Anomali pergi, tetapi Pembeli {num} di antrean ikut kabur ketakutan!",
+                    $"The anomaly left, but Customer {num} in the queue fled in fear!"),
+                new Color(0.86f, 0.46f, 0.16f, 0.96f),
+                3.2f
+            );
+        }
+        else
+        {
+            ShowSystemBanner(
+                GameLocalization.L(
+                    "Anomali pergi setelah kamu aman menunggu di kursi.",
+                    "The anomaly left while you waited safely on the chair."),
+                new Color(0.18f, 0.56f, 0.38f, 0.94f),
+                2.4f
+            );
+        }
+    }
+
+    private bool SummonOvertAnomalyAt(Vector3 worldPos, Quaternion rot, bool fleeImmediately)
+    {
+        PembeliController overt = null;
+        for (int i = 0; i < _overtAnomalies.Count; i++)
+        {
+            if (_overtAnomalies[i] != null && _overtAnomalies[i].IsReadyInWaitingPool)
+            {
+                overt = _overtAnomalies[i];
+                break;
+            }
+        }
+
+        if (overt != null)
+        {
+            overt.DispatchToGerobakNow();
+            overt.transform.position = worldPos;
+            overt.transform.rotation = rot;
+            if (fleeImmediately)
+                overt.RepelAnomalyByCamera();
+            return true;
+        }
+        return false;
+    }
+
     private void UpdateCameraDetectorSystem(float dt)
     {
         if (Input.GetKeyDown(cameraToggleKey))
@@ -1197,76 +1888,181 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (!_isCameraOpen)
         {
             _anomalyScanProgress = Mathf.MoveTowards(_anomalyScanProgress, 0f, dt * 1.5f);
+            _currentScannerTarget = null;
             return;
         }
 
         _scannerLineNormalized = (_scannerLineNormalized + dt * 0.55f) % 1f;
 
-        PembeliController detectedAnomaly = FindDetectableAnomalyInCamera(out _);
-        if (detectedAnomaly != null)
+        PembeliController targetVisitor = FindVisitorInScannerReticle();
+        if (targetVisitor != _currentScannerTarget)
         {
-            _anomalyScanProgress += dt / Mathf.Max(0.4f, anomalyScanDuration);
+            _currentScannerTarget = targetVisitor;
+            _anomalyScanProgress = 0f;
+        }
+
+        if (_currentScannerTarget != null && !_currentScannerTarget.HasBeenScannedByCamera)
+        {
+            _anomalyScanProgress += dt / Mathf.Max(0.5f, anomalyScanDuration);
             if (_anomalyScanProgress >= 1f)
             {
-                TriggerAnomalyDetectedAndPurged(detectedAnomaly);
+                _anomalyScanProgress = 1f;
+                if (_currentScannerTarget.IsAnomaly)
+                {
+                    RevealAndPurgeScannedAnomaly(_currentScannerTarget);
+                }
+                else
+                {
+                    _currentScannerTarget.MarkScannedByCamera(confirmedHuman: true);
+                    _cameraFlashAlpha = 0.35f;
+                    ShowSystemBanner(
+                        GameLocalization.L(
+                            $"Bio-Scan Selesai: Pembeli {_currentScannerTarget.DisplayBuyerNumber} Terverifikasi Manusia.",
+                            $"Bio-Scan Complete: Customer {_currentScannerTarget.DisplayBuyerNumber} Verified Human."),
+                        new Color(0.18f, 0.56f, 0.38f, 0.94f),
+                        2.4f
+                    );
+                }
             }
         }
-        else
+        else if (_currentScannerTarget == null)
         {
-            _anomalyScanProgress = Mathf.MoveTowards(_anomalyScanProgress, 0f, dt * 0.6f);
+            _anomalyScanProgress = Mathf.MoveTowards(_anomalyScanProgress, 0f, dt * 0.8f);
         }
+    }
+
+    public void CloseAnomalyCamera()
+    {
+        _isCameraOpen = false;
+        _currentScannerTarget = null;
+        _anomalyScanProgress = 0f;
     }
 
     public void ToggleAnomalyCamera()
     {
-        if (_isGameOver) return;
+        if (_isGameOver || _isGameWon || _isPaused || _isMainMenuOpen) return;
         _isCameraOpen = !_isCameraOpen;
         if (_isCameraOpen)
         {
+            if (PlayerInventorySystem.Instance != null)
+                PlayerInventorySystem.Instance.SelectSlot(2);
+            PenjualController.TriggerHandActionOnPlayer();
             _scannerLineNormalized = 0f;
             ShowSystemBanner(
-                "KAMERA DETEKTOR ANOMALI AKTIF — Arahkan ke Pengunjung untuk Memindai!",
-                new Color(0.10f, 0.56f, 0.78f, 0.94f),
-                2.4f
+                GameLocalization.L(
+                    "Bio-Scanner Aktif: Arahkan kamera ke pengunjung untuk memindai penyamaran.",
+                    "Bio-Scanner Active: Aim the camera at a visitor to scan for disguises."),
+                new Color(0.14f, 0.45f, 0.62f, 0.94f),
+                2.5f
             );
         }
     }
 
-    private PembeliController FindDetectableAnomalyInCamera(out Vector3 screenPoint)
+    public void TryManualPurgeOrScanButton()
     {
-        screenPoint = new Vector3(Screen.width * 0.5f, Screen.height * 0.5f, 10f);
-        Camera cam = Camera.main;
+        if (!_isCameraOpen)
+            return;
 
-        if (_activeThreatAnomaly != null && _activeThreatAnomaly.IsAnomalyApproachingOrAtGerobak)
+        PenjualController.TriggerHandActionOnPlayer();
+
+        PembeliController target = _currentScannerTarget ?? FindVisitorInScannerReticle();
+        if (target == null)
         {
-            if (cam != null)
-            {
-                Vector3 sp = cam.WorldToScreenPoint(_activeThreatAnomaly.GetHeadOrChestWorldPosition());
-                if (sp.z > 0.2f)
-                {
-                    screenPoint = sp;
-                    return _activeThreatAnomaly;
-                }
-            }
-            return _activeThreatAnomaly;
+            _cameraFlashAlpha = 0.45f;
+            ShowSystemBanner(
+                GameLocalization.L(
+                    "Hasil Pindai: Tidak ada pengunjung di dalam bidikan kamera.",
+                    "Scan Result: No visitor inside the camera reticle."),
+                new Color(0.22f, 0.48f, 0.42f, 0.94f),
+                2.2f
+            );
+            return;
         }
+
+        if (target.IsAnomaly)
+        {
+            RevealAndPurgeScannedAnomaly(target);
+        }
+        else
+        {
+            // Salah tuduh manusia!
+            _falseAccusationsCount++;
+            _cameraFlashAlpha = 0.55f;
+            target.FleeFromFalseAccusation();
+            if (CurrentLevelConfig.falseAccusationCostsHeart)
+            {
+                ShowSystemBanner(
+                    GameLocalization.L(
+                        $"SALAH TUDUH! Pembeli {target.DisplayBuyerNumber} adalah manusia asli (-1 Hati)!",
+                        $"FALSE CALL! Customer {target.DisplayBuyerNumber} is a real human (-1 Heart)!"),
+                    new Color(0.79f, 0.19f, 0.17f, 0.96f),
+                    3.2f
+                );
+                ApplyAnomalyDamageToSeller();
+            }
+            else
+            {
+                ShowSystemBanner(
+                    GameLocalization.L(
+                        $"Salah Tuduh: Pembeli {target.DisplayBuyerNumber} adalah manusia asli (-75 PTS)!",
+                        $"False Call: Customer {target.DisplayBuyerNumber} is a real human (-75 PTS)!"),
+                    new Color(0.84f, 0.46f, 0.14f, 0.96f),
+                    3.0f
+                );
+            }
+        }
+    }
+
+    private void RevealAndPurgeScannedAnomaly(PembeliController anomaly)
+    {
+        if (anomaly == null)
+            return;
+
+        bool wasDisguised = anomaly.IsDisguisedAsHuman;
+        anomaly.MarkScannedByCamera(confirmedHuman: false);
+
+        if (wasDisguised)
+        {
+            Vector3 pos = anomaly.transform.position;
+            Quaternion rot = anomaly.transform.rotation;
+            anomaly.PutInWaitingPool(4f);
+            SummonOvertAnomalyAt(pos, rot, fleeImmediately: true);
+        }
+
+        TriggerAnomalyDetectedAndPurged(anomaly);
+    }
+
+    private PembeliController FindVisitorInScannerReticle()
+    {
+        Camera cam = Camera.main;
+        if (cam == null)
+            return null;
+
+        PembeliController best = null;
+        float bestScreenDist = 0.24f;
+        Vector2 center = new Vector2(0.5f, 0.5f);
 
         for (int i = 0; i < _allVisitors.Count; i++)
         {
             PembeliController v = _allVisitors[i];
-            if (v != null && v.IsAnomaly && v.IsAnomalyApproachingOrAtGerobak)
+            if (v == null || !v.IsVisibleInScene)
+                continue;
+            if (!v.IsActiveInGerobakFlow && !v.IsAnomalyApproachingOrAtGerobak)
+                continue;
+
+            Vector3 vp = cam.WorldToViewportPoint(v.GetHeadOrChestWorldPosition());
+            if (vp.z <= 0.5f || vp.z > 2400f)
+                continue;
+
+            float d = Vector2.Distance(new Vector2(vp.x, vp.y), center);
+            if (d < bestScreenDist)
             {
-                if (cam != null)
-                {
-                    Vector3 sp = cam.WorldToScreenPoint(v.GetHeadOrChestWorldPosition());
-                    if (sp.z > 0.2f)
-                        screenPoint = sp;
-                }
-                return v;
+                bestScreenDist = d;
+                best = v;
             }
         }
 
-        return null;
+        return best;
     }
 
     private void TriggerAnomalyDetectedAndPurged(PembeliController anomaly)
@@ -1277,16 +2073,24 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         _anomaliesDetectedCount++;
         TriggerScorePunchScaleTween();
 
-        if (anomaly != null)
+        if (anomaly != null && anomaly.IsVisibleInScene)
             anomaly.RepelAnomalyByCamera();
 
         _activeThreatAnomaly = null;
         _anomalyDangerLevel = 0f;
+        _smoothedDangerLevel = 0f;
+        _wasAnomalyThreatActive = false;
+        StopAllAnomalyAudioImmediate();
         _anomalyUnseatedDangerTimer = 0f;
+        _currentScannerTarget = null;
+        _wasAnomalyThreatActive = false;
+        StopAllAnomalyAudioImmediate();
 
         ShowSystemBanner(
-            $"ANOMALI TERDETEKSI & BERHASIL DIUSIR! (Total Terdeteksi: {_anomaliesDetectedCount})",
-            new Color(0.14f, 0.72f, 0.44f, 0.96f),
+            GameLocalization.L(
+                $"ANOMALI TERUNGKAP & DIUSIR (+{pointsPerAnomalyPurged} PTS). Total: {_anomaliesDetectedCount}",
+                $"ANOMALY EXPOSED & BANISHED (+{pointsPerAnomalyPurged} PTS). Total: {_anomaliesDetectedCount}"),
+            new Color(0.14f, 0.65f, 0.42f, 0.96f),
             3.2f
         );
     }
@@ -1653,6 +2457,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
     private void OnGUI()
     {
+        if (WarungUISystem.Instance != null)
+            return;
+
         EnsureProceduralUiTextures();
         EnsureTweenTargetsCreated();
 
@@ -2050,7 +2857,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (_isCameraOpen)
         {
             _rightCameraSnapBtnRect = new Rect(panelX + 12f, panelY + 136f, panelW - 24f, 38f);
-            PembeliController targetAnomaly = FindDetectableAnomalyInCamera(out _);
+            PembeliController targetAnomaly = FindVisitorInScannerReticle();
             Color snapBg = targetAnomaly != null
                 ? new Color(0.88f, 0.22f, 0.16f, 0.96f)
                 : new Color(0.20f, 0.28f, 0.36f, 0.94f);
@@ -2062,19 +2869,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
             if (GUI.Button(_rightCameraSnapBtnRect, GUIContent.none, GUIStyle.none))
             {
-                if (targetAnomaly != null)
-                {
-                    TriggerAnomalyDetectedAndPurged(targetAnomaly);
-                }
-                else
-                {
-                    _cameraFlashAlpha = 0.55f;
-                    ShowSystemBanner(
-                        "HASIL PINDAI KAMERA: Area Aman (Tidak Ada Anomali di Sekitar Gerobak)",
-                        new Color(0.16f, 0.62f, 0.45f, 0.94f),
-                        2.4f
-                    );
-                }
+                TryManualPurgeOrScanButton();
             }
         }
     }

@@ -43,7 +43,8 @@ public class CharacterHandAnimator : MonoBehaviour
     private void Awake()
     {
         string lower = gameObject.name.ToLowerInvariant();
-        if (GetComponent<PembeliController>() != null || lower.Contains("pembeli") || lower.Contains("anomali"))
+        if (GetComponent<PembeliController>() != null || GetComponent<PenjualController>() != null ||
+            lower.Contains("pembeli") || lower.Contains("anomali") || lower.Contains("penjual"))
         {
             enabled = false;
             return;
@@ -72,7 +73,8 @@ public class CharacterHandAnimator : MonoBehaviour
             if (anim == null)
                 continue;
             string animName = anim.gameObject.name.ToLowerInvariant();
-            if (anim.GetComponent<PembeliController>() != null || animName.Contains("pembeli") || animName.Contains("anomali"))
+            if (anim.GetComponent<PembeliController>() != null || anim.GetComponent<PenjualController>() != null ||
+                animName.Contains("pembeli") || animName.Contains("anomali") || animName.Contains("penjual"))
                 continue;
             if (HasHandOrArmBones(anim.transform))
             {
@@ -90,8 +92,10 @@ public class CharacterHandAnimator : MonoBehaviour
                 continue;
             Transform root = smr.transform.root;
             if (root != null && root.GetComponent<PembeliController>() == null &&
+                root.GetComponent<PenjualController>() == null &&
                 !root.name.ToLowerInvariant().Contains("pembeli") &&
                 !root.name.ToLowerInvariant().Contains("anomali") &&
+                !root.name.ToLowerInvariant().Contains("penjual") &&
                 HasHandOrArmBones(root))
             {
                 if (root.GetComponent<CharacterHandAnimator>() == null)
