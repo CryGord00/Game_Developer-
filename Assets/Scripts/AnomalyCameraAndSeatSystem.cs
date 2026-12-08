@@ -89,6 +89,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private GameObject _endingPanelTweenTarget;
     private AudioSource _sfxAudioSource;
     private AudioClip _suaraNangisClip;
+    private AudioClip _damageStingClip;
+    private Camera _cachedMainCamera;
+    private ThirdPersonCamera _cachedTpc;
 
     // Status Anomali & Detak Jantung (Efek Merah di Layar)
     private PembeliController _activeThreatAnomaly;
@@ -249,6 +252,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             "Assets/sound/suaranangis.mp3",
             "Assets/Resources/Sounds/suaranangis.mp3"
         );
+        _damageStingClip = CreateSyntheticHeartbeatThump("AnomalyDamageSting", 0.34f, 130f, 38f, 0.98f);
     }
 
     private void EnsureTweenTargetsCreated()
@@ -423,9 +427,12 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         DiscoverPlasticChairsAndTables();
         EnsureAllBuyersAndAnomaliesPresent();
         ApplyLevelConfig(_currentLevel);
-        SecretClueItem.EnsureInScene(_cartWindowCenterXZ, _cartFrontDir, _penjualTransform);
+        SecretClueItem clue = SecretClueItem.EnsureInScene(_cartWindowCenterXZ, _cartFrontDir, _penjualTransform);
+        if (clue != null)
+            WarungSceneOrganizer.MoveRuntimeObjectToGroup(clue.gameObject);
         InitializeRandomArrivalSchedule();
         GameSaveManager.ApplyAudioAndCameraSettings();
+        WarungSceneOrganizer.OrganizeSceneHierarchy(gameObject.scene, includeCameraParenting: false);
     }
 
     public void RegisterVisitor(PembeliController visitor)
@@ -455,12 +462,25 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         _sateController = FindObjectOfType<SateTorchController>();
 
-        foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+        if (_gerobakTransform == null)
         {
-            if (root != null && (root.name.ToLowerInvariant().Contains("gerobak") || FindChildRecursive(root.transform, "gerobak_mergetex") != null))
+            GameObject gObj = GameObject.Find("gerobak");
+            if (gObj != null)
             {
-                _gerobakTransform = root.transform;
-                break;
+                _gerobakTransform = gObj.transform;
+            }
+            else
+            {
+                foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+                {
+                    if (root == null) continue;
+                    Transform found = FindChildRecursive(root.transform, "gerobak") ?? FindChildRecursive(root.transform, "gerobak_mergetex");
+                    if (found != null)
+                    {
+                        _gerobakTransform = (found.name == "gerobak_mergetex" && found.parent != null) ? found.parent : found;
+                        break;
+                    }
+                }
             }
         }
 
@@ -666,6 +686,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     {
         GameObject clone = Instantiate(template.gameObject, spawnPos, template.transform.rotation);
         clone.name = objName;
+        WarungSceneOrganizer.MoveRuntimeObjectToGroup(clone, WarungSceneOrganizer.RuntimeGroupName);
         PembeliController ctrl = clone.GetComponent<PembeliController>();
         if (ctrl != null)
         {
@@ -1095,6 +1116,13 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             _smoothedDangerLevel = Mathf.MoveTowards(_smoothedDangerLevel, 0f, dt * 4.5f);
         }
 
+        if (_cachedMainCamera == null)
+        {
+            _cachedMainCamera = Camera.main;
+            if (_cachedMainCamera != null)
+                _cachedTpc = _cachedMainCamera.GetComponent<ThirdPersonCamera>();
+        }
+
         if (isThreatNow && _smoothedDangerLevel > 0.02f)
         {
             _currentBpm = Mathf.Lerp(82f, 152f, _smoothedDangerLevel);
@@ -1127,14 +1155,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             }
 
             _heartbeatPulseValue = EvaluateLubDubWaveform(_heartbeatPhase);
-            if (Camera.main != null)
-            {
-                ThirdPersonCamera tpc = Camera.main.GetComponent<ThirdPersonCamera>();
-                if (tpc != null)
-                {
-                    tpc.SetHeartbeatVisualPulse(_heartbeatPulseValue * _smoothedDangerLevel);
-                }
-            }
+            if (_cachedTpc != null)
+                _cachedTpc.SetHeartbeatVisualPulse(_heartbeatPulseValue * _smoothedDangerLevel);
         }
         else
         {
@@ -1142,14 +1164,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             _heartbeatPulseValue = 0f;
             // Begitu event anomali selesai, hentikan seluruh sound effect anomali segera
             StopAllAnomalyAudioImmediate();
-            if (Camera.main != null)
-            {
-                ThirdPersonCamera tpc = Camera.main.GetComponent<ThirdPersonCamera>();
-                if (tpc != null)
-                {
-                    tpc.SetHeartbeatVisualPulse(0f);
-                }
-            }
+            if (_cachedTpc != null)
+                _cachedTpc.SetHeartbeatVisualPulse(0f);
         }
     }
 
@@ -1186,6 +1202,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         _runLostAnyHeart = true;
         _damageFlashAlpha = 0.95f;
         _heartShakeTimer = 0.85f;
+        if (_heartbeatAudioSource != null && _damageStingClip != null)
+            _heartbeatAudioSource.PlayOneShot(_damageStingClip, 0.95f);
 
         if (_currentHealth <= 0)
         {

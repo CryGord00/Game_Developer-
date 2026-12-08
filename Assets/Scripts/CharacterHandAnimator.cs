@@ -90,7 +90,8 @@ public class CharacterHandAnimator : MonoBehaviour
         {
             if (smr == null)
                 continue;
-            Transform root = smr.transform.root;
+            Animator parentAnim = smr.GetComponentInParent<Animator>();
+            Transform root = parentAnim != null ? parentAnim.transform : ResolveNonGroupAncestor(smr.transform);
             if (root != null && root.GetComponent<PembeliController>() == null &&
                 root.GetComponent<PenjualController>() == null &&
                 !root.name.ToLowerInvariant().Contains("pembeli") &&
@@ -104,6 +105,18 @@ public class CharacterHandAnimator : MonoBehaviour
                 }
             }
         }
+    }
+
+    private static Transform ResolveNonGroupAncestor(Transform child)
+    {
+        Transform cur = child;
+        while (cur != null && cur.parent != null)
+        {
+            if (cur.parent.name.StartsWith("--- "))
+                break;
+            cur = cur.parent;
+        }
+        return cur;
     }
 
     public static void TriggerGrabOnAll()

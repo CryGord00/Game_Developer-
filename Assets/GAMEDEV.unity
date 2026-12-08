@@ -2207,11 +2207,11 @@ MonoBehaviour:
   sateRoot: {fileID: 1480411270}
   torchObject: {fileID: 2051211602}
   holdDuration: 3
-  maxInteractDistance: 900
+  maxInteractDistance: 220
   startTorchOnInPlayMode: 0
   pickupKey: 103
   restockKey: 114
-  proximityPickupDistance: 550
+  proximityPickupDistance: 115
   sateCookDuration: 3
   bakarSoundClip: {fileID: 8300000, guid: 23b91f573c38b7449953d51043a4606e, type: 3}
   bakarSoundVolume: 0.85

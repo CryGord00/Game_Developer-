@@ -8,21 +8,21 @@ public class WarungUISystem : MonoBehaviour
 {
     public static WarungUISystem Instance { get; private set; }
 
-    // Palet Warung Malam Sinematik (R-01, R-25, R-29)
-    // 3 Core Neutrals: Deep Midnight Obsidian (#0D1017), Slate Night (#141821), Warm Ivory (#F7F2E9)
-    // 1 Deliberate Accent: Lantern Ember Gold (#F08A30)
-    // Semantic state colors (Safe Emerald & Danger Crimson) hanya aktif saat kondisi nyata.
-    private static readonly Color ColBgCharcoal = new Color(0.051f, 0.063f, 0.090f, 0.95f);
-    private static readonly Color ColPanelTimber = new Color(0.078f, 0.094f, 0.129f, 0.96f);
-    private static readonly Color ColRowHover = new Color(0.133f, 0.161f, 0.216f, 0.95f);
-    private static readonly Color ColSlotIdle = new Color(0.063f, 0.075f, 0.106f, 0.90f);
-    private static readonly Color ColTextParchment = new Color(0.969f, 0.949f, 0.914f, 1f);
-    private static readonly Color ColTextMuted = new Color(0.659f, 0.698f, 0.761f, 1f);
-    private static readonly Color ColAccentAmber = new Color(0.941f, 0.541f, 0.188f, 1f);
-    private static readonly Color ColAccentAmberHover = new Color(0.980f, 0.635f, 0.302f, 1f);
-    private static readonly Color ColSafeJade = new Color(0.204f, 0.722f, 0.478f, 1f);
-    private static readonly Color ColDangerCrimson = new Color(0.878f, 0.235f, 0.220f, 1f);
-    private static readonly Color ColHairline = new Color(0.235f, 0.278f, 0.365f, 0.72f);
+    // Palet Midnight Surveillance & Signal Crimson
+    // Neutrals: Deep Surveillance Slate (#0A0D12), Panel Steel (#12171F), Phosphor White (#E8ECEF)
+    // Accent: Signal Crimson (#D63834)
+    private static readonly Color ColBgCharcoal = new Color(0.039f, 0.051f, 0.071f, 0.96f);
+    private static readonly Color ColPanelTimber = new Color(0.071f, 0.090f, 0.122f, 0.97f);
+    private static readonly Color ColRowHover = new Color(0.110f, 0.137f, 0.184f, 0.96f);
+    private static readonly Color ColSlotIdle = new Color(0.051f, 0.067f, 0.090f, 0.92f);
+    private static readonly Color ColTextParchment = new Color(0.910f, 0.925f, 0.937f, 1f);
+    private static readonly Color ColTextMuted = new Color(0.545f, 0.584f, 0.647f, 1f);
+    private static readonly Color ColAccentAmber = new Color(0.839f, 0.220f, 0.204f, 1f);
+    private static readonly Color ColAccentAmberHover = new Color(0.910f, 0.310f, 0.286f, 1f);
+    private static readonly Color ColAccentCrimsonPressed = new Color(0.659f, 0.141f, 0.125f, 1f);
+    private static readonly Color ColSafeJade = new Color(0.169f, 0.659f, 0.439f, 1f);
+    private static readonly Color ColDangerCrimson = new Color(0.910f, 0.235f, 0.220f, 1f);
+    private static readonly Color ColHairline = new Color(0.145f, 0.180f, 0.239f, 0.85f);
 
     private enum MenuSubModal
     {
@@ -34,6 +34,7 @@ public class WarungUISystem : MonoBehaviour
 
     private Font _uiFont;
     private Font _displayFont;
+    private Font _monoFont;
     private Canvas _canvas;
     private Sprite _roundedRectSprite;
     private Texture2D _leftScrimTex;
@@ -41,7 +42,12 @@ public class WarungUISystem : MonoBehaviour
     private Texture2D _topScrimTex;
     private Texture2D _heartFullTex;
     private Texture2D _heartEmptyTex;
+    private Texture2D _umnLogoTex;
     private Texture2D[] _invItemIcons;
+    private AudioSource _uiAudioSource;
+    private AudioClip _uiClickClip;
+    private SateTorchController _cachedSateCtrl;
+    private Camera _cachedMainCam;
 
     // Root containers
     private GameObject _mainMenuRoot;
@@ -95,12 +101,15 @@ public class WarungUISystem : MonoBehaviour
     private readonly Text[] _gfxTierBtnLabels = new Text[3];
     private readonly Button[] _fpsBtns = new Button[2];
     private readonly Text[] _fpsBtnLabels = new Text[2];
+    private readonly Button[] _displayBtns = new Button[2];
+    private readonly Text[] _displayBtnLabels = new Text[2];
     private readonly Button[] _diffBtns = new Button[3];
     private readonly Text[] _diffBtnLabels = new Text[3];
     private readonly Button[] _langBtns = new Button[2];
     private readonly Text[] _langBtnLabels = new Text[2];
 
     // Localizable static UI refs
+    private Image _menuRecDot;
     private Text _menuTitleAccentText;
     private Text _menuLeadText;
     private Text _newGameBtnLabel;
@@ -122,6 +131,7 @@ public class WarungUISystem : MonoBehaviour
     private Text _sensLabelText;
     private Text _gfxLabelText;
     private Text _fpsLabelText;
+    private Text _displayLabelText;
     private Text _diffLabelText;
     private Text _langLabelText;
     private Text _savePathNoteText;
@@ -234,7 +244,9 @@ public class WarungUISystem : MonoBehaviour
             return;
         }
         Instance = this;
+        WarungSceneOrganizer.MoveRuntimeObjectToGroup(gameObject, WarungSceneOrganizer.SystemsGroupName);
         LoadFontsAndTextures();
+        SetupUiAudio();
         EnsureEventSystemExists();
         BuildFullUiHierarchy();
         RefreshMainMenuData();
@@ -244,17 +256,19 @@ public class WarungUISystem : MonoBehaviour
 
     private void LoadFontsAndTextures()
     {
-        _uiFont = Font.CreateDynamicFontFromOSFont(new[] { "Segoe UI Semibold", "Segoe UI", "Arial", "Tahoma" }, 48)
+        _uiFont = Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift", "Segoe UI Semibold", "Segoe UI", "Arial" }, 48)
                ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
                ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
 
-        _displayFont = Font.CreateDynamicFontFromOSFont(new[] { "Georgia", "Palatino Linotype", "Segoe UI" }, 72) ?? _uiFont;
-        _roundedRectSprite = CreateRoundedSprite(48, 48, 6);
-        _leftScrimTex = CreateHorizontalScrimTexture(128, 8, new Color(0.043f, 0.051f, 0.075f, 0.96f), new Color(0.043f, 0.051f, 0.075f, 0f));
-        _bottomScrimTex = CreateVerticalScrimTexture(8, 128, new Color(0.039f, 0.047f, 0.067f, 0.96f), new Color(0.039f, 0.047f, 0.067f, 0f));
-        _topScrimTex = CreateVerticalScrimTexture(8, 128, new Color(0.039f, 0.047f, 0.067f, 0f), new Color(0.039f, 0.047f, 0.067f, 0.88f));
+        _displayFont = Font.CreateDynamicFontFromOSFont(new[] { "Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Bold", "Segoe UI" }, 72) ?? _uiFont;
+        _monoFont = Font.CreateDynamicFontFromOSFont(new[] { "Consolas", "Lucida Console", "Courier New", "Segoe UI" }, 42) ?? _uiFont;
+        _roundedRectSprite = CreateRoundedSprite(48, 48, 3);
+        _leftScrimTex = CreateHorizontalScrimTexture(128, 8, new Color(0.031f, 0.043f, 0.063f, 0.96f), new Color(0.031f, 0.043f, 0.063f, 0f));
+        _bottomScrimTex = CreateVerticalScrimTexture(8, 128, new Color(0.031f, 0.043f, 0.063f, 0.96f), new Color(0.031f, 0.043f, 0.063f, 0f));
+        _topScrimTex = CreateVerticalScrimTexture(8, 128, new Color(0.031f, 0.043f, 0.063f, 0f), new Color(0.031f, 0.043f, 0.063f, 0.88f));
         _heartFullTex = CreateHeartTexture(96, true);
         _heartEmptyTex = CreateHeartTexture(96, false);
+        _umnLogoTex = LoadUmnLogoTexture();
         _invItemIcons = new[]
         {
             CreateSateSkewerIcon(128),
@@ -277,6 +291,7 @@ public class WarungUISystem : MonoBehaviour
         {
             es.gameObject.AddComponent<StandaloneInputModule>();
         }
+        WarungSceneOrganizer.MoveRuntimeObjectToGroup(es.gameObject, WarungSceneOrganizer.SystemsGroupName);
     }
 
     private void BuildFullUiHierarchy()
@@ -309,36 +324,45 @@ public class WarungUISystem : MonoBehaviour
     {
         _mainMenuRoot = CreateFullStretchPanel("MainMenuRoot", parent, new Color(0f, 0f, 0f, 0f));
 
-        // Gradien asap halus di sisi kiri menyatu langsung ke scene 3D gerobak sate tanpa kotak kaku
+        // Gradien gelap pengawasan CCTV di sisi kiri menyatu langsung ke scene 3D gerobak sate
         GameObject scrimObj = new GameObject("LeftAtmosphericScrim");
         scrimObj.transform.SetParent(_mainMenuRoot.transform, false);
         RawImage scrimImg = scrimObj.AddComponent<RawImage>();
         scrimImg.texture = _leftScrimTex;
         scrimImg.raycastTarget = false;
-        SetRect(scrimImg.rectTransform, 0f, 0f, 660f, 0f, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f));
+        SetRect(scrimImg.rectTransform, 0f, 0f, 680f, 0f, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f));
 
-        // Garis aksen vertikal tipis di samping judul editorial Main Menu
+        // Frame viewfinder pengawasan minimalis (4 sudut halus + stamp kamera di kanan bawah)
+        BuildSurveillanceFrame(_mainMenuRoot.transform);
+
+        // Header status kamera live REC di atas judul
+        GameObject recDotObj = CreateSolidBox("MenuRecDot", _mainMenuRoot.transform, ColAccentAmber);
+        _menuRecDot = recDotObj.GetComponent<Image>();
+        _menuRecDot.raycastTarget = false;
+        SetRect(_menuRecDot.rectTransform, 56f, -34f, 8f, 8f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+        Text camTag = CreateText("MenuCamTag", _mainMenuRoot.transform, "REC  |  CAM-01 GEROBAK SATE", 11, FontStyle.Bold, ColTextMuted, TextAnchor.MiddleLeft, _monoFont);
+        SetRect(camTag.rectTransform, 72f, -30f, 360f, 18f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+        // Garis aksen Signal Crimson tipis di samping judul utama
         GameObject titleRule = CreateSolidBox("MenuTitleRule", _mainMenuRoot.transform, ColAccentAmber);
         titleRule.GetComponent<Image>().raycastTarget = false;
-        SetRect(titleRule.GetComponent<RectTransform>(), 42f, -58f, 3f, 70f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(titleRule.GetComponent<RectTransform>(), 42f, -64f, 3f, 76f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
-        // Tipografi editorial langsung tanpa eyebrow pill badge (R-09, R-20)
-        Text titleMain = CreateText("MenuTitleMain", _mainMenuRoot.transform, "WARUNG SATE", 44, FontStyle.Bold, ColTextParchment, TextAnchor.UpperLeft, _displayFont);
+        Text titleMain = CreateText("MenuTitleMain", _mainMenuRoot.transform, "WARUNG SATE", 46, FontStyle.Bold, ColTextParchment, TextAnchor.UpperLeft, _displayFont);
         AddSoftShadow(titleMain.gameObject);
-        SetRect(titleMain.rectTransform, 56f, -52f, 440f, 52f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(titleMain.rectTransform, 56f, -58f, 440f, 54f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
-        _menuTitleAccentText = CreateText("MenuTitleAccent", _mainMenuRoot.transform, "MALAM ANOMALI", 20, FontStyle.Bold, ColAccentAmber, TextAnchor.UpperLeft);
-        SetRect(_menuTitleAccentText.rectTransform, 58f, -104f, 400f, 28f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        _menuTitleAccentText = CreateText("MenuTitleAccent", _mainMenuRoot.transform, "SHIFT MALAM  //  00:00 - 03:00", 14, FontStyle.Bold, ColAccentAmber, TextAnchor.UpperLeft, _monoFont);
+        SetRect(_menuTitleAccentText.rectTransform, 58f, -114f, 400f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
-        _menuLeadText = CreateText("MenuLead", _mainMenuRoot.transform, "Bakar pesanan dengan tepat, periksa penyamaran pelanggan lewat kamera, dan bertahan sampai fajar.", 14, FontStyle.Normal, ColTextMuted, TextAnchor.UpperLeft);
-        _menuLeadText.horizontalOverflow = HorizontalWrapMode.Wrap;
-        _menuLeadText.verticalOverflow = VerticalWrapMode.Overflow;
-        SetRect(_menuLeadText.rectTransform, 58f, -140f, 390f, 46f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        _menuLeadText = CreateText("MenuLead", _mainMenuRoot.transform, "BERTAHAN 3 MALAM BERTURUT-TURUT", 12, FontStyle.Normal, ColTextMuted, TextAnchor.UpperLeft, _monoFont);
+        SetRect(_menuLeadText.rectTransform, 58f, -142f, 420f, 20f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
         _menuStatusText = CreateText("MenuRealStatus", _mainMenuRoot.transform, "Memuat status simpanan...", 12, FontStyle.Normal, ColTextMuted, TextAnchor.MiddleLeft);
-        SetRect(_menuStatusText.rectTransform, 58f, -196f, 420f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_menuStatusText.rectTransform, 58f, -172f, 420f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
-        // Satu CTA utama berwarna amber, sisanya daftar tipografi bersih tanpa kotak identik (R-05, R-14)
+        // Satu CTA utama berwarna Signal Crimson, sisanya daftar tipografi bersih
         _newGameBtn = CreatePrimaryAmberButton("BtnNewGame", _mainMenuRoot.transform, "Mulai Shift Baru", () =>
         {
             if (AnomalyCameraAndSeatSystem.Instance != null)
@@ -346,13 +370,13 @@ public class WarungUISystem : MonoBehaviour
                 AnomalyCameraAndSeatSystem.Instance.StartNewShiftFromMenu(GameSaveManager.ActiveSlotIndex);
             }
         }, out _newGameBtnLabel);
-        SetRect(_newGameBtn.GetComponent<RectTransform>(), 58f, -238f, 240f, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_newGameBtn.GetComponent<RectTransform>(), 58f, -214f, 240f, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
         // Garis pemisah tipis antara CTA utama dan menu navigasi sekunder
         GameObject div = CreateSolidBox("MenuDivider", _mainMenuRoot.transform, ColHairline);
-        SetRect(div.GetComponent<RectTransform>(), 58f, -300f, 280f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(div.GetComponent<RectTransform>(), 58f, -276f, 280f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
-        float y = -316f;
+        float y = -294f;
         float rowH = 42f;
 
         _continueBtn = CreateTypographicMenuItem("BtnContinue", _mainMenuRoot.transform, "Lanjutkan Shift", () =>
@@ -388,8 +412,40 @@ public class WarungUISystem : MonoBehaviour
         _menuFooterText = CreateText("MenuFooterControls", _mainMenuRoot.transform, "WASD Gerak   |   F Ambil Item & Layani   |   E Duduk Kursi   |   C Bio-Scanner", 12, FontStyle.Normal, ColTextMuted, TextAnchor.LowerLeft);
         SetRect(_menuFooterText.rectTransform, 58f, 26f, 620f, 24f, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
 
+        BuildMainMenuTopRightLogo(_mainMenuRoot.transform);
+
         if (EventSystem.current != null)
             EventSystem.current.SetSelectedGameObject(_newGameBtn.gameObject);
+    }
+
+    private static Texture2D LoadUmnLogoTexture()
+    {
+        Texture2D tex = Resources.Load<Texture2D>("UI/umn_logo");
+#if UNITY_EDITOR
+        if (tex == null)
+            tex = UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/UI/umn_logo.png");
+#endif
+        return tex;
+    }
+
+    private void BuildMainMenuTopRightLogo(Transform mainMenuParent)
+    {
+        if (_umnLogoTex == null || mainMenuParent == null)
+            return;
+
+        // Logo UMN transparan tanpa kotak background di pojok kanan atas,
+        // otomatis tersembunyi saat gameplay karena berada di dalam _mainMenuRoot.
+        GameObject logoObj = new GameObject("MenuTopRightUmnLogo");
+        logoObj.transform.SetParent(mainMenuParent, false);
+        RawImage raw = logoObj.AddComponent<RawImage>();
+        raw.texture = _umnLogoTex;
+        raw.color = Color.white;
+        raw.raycastTarget = false;
+
+        float aspect = _umnLogoTex.height > 0 ? (_umnLogoTex.width / (float)_umnLogoTex.height) : 1f;
+        float targetH = 132f;
+        float targetW = targetH * aspect;
+        SetRect(raw.rectTransform, -30f, -28f, targetW, targetH, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
     }
 
     private void BuildSharedModals(Transform parent)
@@ -492,8 +548,8 @@ public class WarungUISystem : MonoBehaviour
         }, out _resetArchiveBtnLabel);
         SetRect(_resetArchiveBtn.GetComponent<RectTransform>(), 28f, 18f, 250f, 34f, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
 
-        // 3. Settings Modal (Audio, Sensitivitas, Grafik, FPS, Kesulitan, & Bahasa)
-        _settingsModal = CreateElevatedModal("SettingsModal", _modalBackdrop.transform, 560f, 574f);
+        // 3. Settings Modal (Audio, Sensitivitas, Grafik, FPS, Tampilan, Kesulitan, & Bahasa)
+        _settingsModal = CreateElevatedModal("SettingsModal", _modalBackdrop.transform, 560f, 640f);
 
         _setModalTitleText = CreateText("SettingsTitle", _settingsModal.transform, "Pengaturan", 24, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft, _displayFont);
         SetRect(_setModalTitleText.rectTransform, 28f, -22f, 300f, 32f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
@@ -542,7 +598,7 @@ public class WarungUISystem : MonoBehaviour
 
         // Batas FPS: 30 FPS / 60 FPS
         _fpsLabelText = CreateText("FpsLabel", _settingsModal.transform, "Batas Frame Rate (FPS)", 14, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
-        SetRect(_fpsLabelText.rectTransform, 28f, -296f, 300f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_fpsLabelText.rectTransform, 28f, -294f, 300f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         int[] fpsValues = { 30, 60 };
         for (int i = 0; i < 2; i++)
         {
@@ -552,12 +608,26 @@ public class WarungUISystem : MonoBehaviour
                 GameSaveManager.UpdateTargetFps(fpsVal);
                 RefreshSettingsModal();
             }, out _fpsBtnLabels[i]);
-            SetRect(_fpsBtns[i].GetComponent<RectTransform>(), 28f + i * 257f, -324f, 247f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            SetRect(_fpsBtns[i].GetComponent<RectTransform>(), 28f + i * 257f, -322f, 247f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        }
+
+        // Mode Tampilan: Layar Penuh / Jendela
+        _displayLabelText = CreateText("DisplayLabel", _settingsModal.transform, "Mode Tampilan", 14, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
+        SetRect(_displayLabelText.rectTransform, 28f, -368f, 300f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        for (int i = 0; i < 2; i++)
+        {
+            bool wantsFullscreen = i == 0;
+            _displayBtns[i] = CreateSecondaryButton($"BtnDisplay_{i}", _settingsModal.transform, "", () =>
+            {
+                GameSaveManager.UpdateFullscreen(wantsFullscreen);
+                RefreshSettingsModal();
+            }, out _displayBtnLabels[i]);
+            SetRect(_displayBtns[i].GetComponent<RectTransform>(), 28f + i * 257f, -396f, 247f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         }
 
         // Tingkat Kesulitan: Mudah / Normal / Susah (hanya dapat diubah dari Main Menu)
         _diffLabelText = CreateText("DiffLabel", _settingsModal.transform, "Tingkat Kesulitan", 14, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
-        SetRect(_diffLabelText.rectTransform, 28f, -372f, 504f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_diffLabelText.rectTransform, 28f, -442f, 504f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         for (int i = 0; i < 3; i++)
         {
             int diffTier = i;
@@ -570,12 +640,12 @@ public class WarungUISystem : MonoBehaviour
                     AnomalyCameraAndSeatSystem.Instance.RefreshDifficultyForCurrentLevel();
                 RefreshSettingsModal();
             }, out _diffBtnLabels[i]);
-            SetRect(_diffBtns[i].GetComponent<RectTransform>(), 28f + i * 171f, -400f, 162f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            SetRect(_diffBtns[i].GetComponent<RectTransform>(), 28f + i * 171f, -470f, 162f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         }
 
         // Bahasa: Indonesia / English
         _langLabelText = CreateText("LangLabel", _settingsModal.transform, "Bahasa", 14, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
-        SetRect(_langLabelText.rectTransform, 28f, -448f, 300f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_langLabelText.rectTransform, 28f, -516f, 300f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         string[] langNames = { "Indonesia", "English" };
         for (int i = 0; i < 2; i++)
         {
@@ -587,7 +657,7 @@ public class WarungUISystem : MonoBehaviour
                 RefreshSettingsModal();
                 RefreshMainMenuData();
             }, out _langBtnLabels[i]);
-            SetRect(_langBtns[i].GetComponent<RectTransform>(), 28f + i * 257f, -476f, 247f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            SetRect(_langBtns[i].GetComponent<RectTransform>(), 28f + i * 257f, -544f, 247f, 34f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         }
 
         _savePathNoteText = CreateText("SavePathInfo", _settingsModal.transform, $"File simpanan: {GameSaveManager.SaveFilePath}", 11, FontStyle.Normal, ColTextMuted, TextAnchor.LowerLeft);
@@ -1020,6 +1090,14 @@ public class WarungUISystem : MonoBehaviour
         _endingSummaryRoot.SetActive(isEndingSummary);
         _hudRoot.SetActive(!isMainMenu && !isCutscene && !isEndingSummary);
 
+        if (isMainMenu && _menuRecDot != null)
+        {
+            float pulse = Mathf.PingPong(Time.unscaledTime * 1.4f, 1f);
+            Color dotCol = ColAccentAmber;
+            dotCol.a = Mathf.Lerp(0.28f, 1f, pulse);
+            _menuRecDot.color = dotCol;
+        }
+
         if (isMainMenu && !_wasMainMenuOpen)
         {
             RefreshMainMenuData();
@@ -1067,27 +1145,27 @@ public class WarungUISystem : MonoBehaviour
 
         if (sys.IsPlayerSeatedOnChair)
         {
-            _healthStateText.text = GameLocalization.L("Duduk Aman", "Seated Safe");
+            SetTextIfChanged(_healthStateText, GameLocalization.L("Duduk Aman", "Seated Safe"));
             _healthStateText.color = ColSafeJade;
         }
         else if (sys.IsAnomalyThreatActive)
         {
-            _healthStateText.text = GameLocalization.L("Bahaya! [E]", "Danger! [E]");
+            SetTextIfChanged(_healthStateText, GameLocalization.L("Bahaya! [E]", "Danger! [E]"));
             _healthStateText.color = ColDangerCrimson;
         }
         else
         {
-            _healthStateText.text = GameLocalization.L("Aman", "Safe");
+            SetTextIfChanged(_healthStateText, GameLocalization.L("Aman", "Safe"));
             _healthStateText.color = ColTextParchment;
         }
 
         string nightTag = sys.CurrentLevel <= AnomalyCameraAndSeatSystem.NightsPerEndingRun
             ? $"{sys.CurrentLevel}/{AnomalyCameraAndSeatSystem.NightsPerEndingRun}"
             : $"{sys.CurrentLevel}";
-        _shiftTitleText.text = GameLocalization.L(
+        SetTextIfChanged(_shiftTitleText, GameLocalization.L(
             $"Malam {nightTag}  |  {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} Porsi",
-            $"Night {nightTag}  |  {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} Orders");
-        _scoreAndMoneyText.text = $"Rp {sys.TotalMoneyWithCarry:N0}  |  {sys.TotalScorePoints} PTS";
+            $"Night {nightTag}  |  {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} Orders"));
+        SetTextIfChanged(_scoreAndMoneyText, $"Rp {sys.TotalMoneyWithCarry:N0}  |  {sys.TotalScorePoints} PTS");
 
         bool showDanger = sys.SmoothedDangerLevel > 0.05f;
         _dangerCard.SetActive(showDanger);
@@ -1096,17 +1174,17 @@ public class WarungUISystem : MonoBehaviour
 
         if (showDanger)
         {
-            _dangerBpmText.text = GameLocalization.L($"{Mathf.RoundToInt(sys.CurrentBpm)} BPM - Anomali Dekat", $"{Mathf.RoundToInt(sys.CurrentBpm)} BPM - Anomaly Near");
+            SetTextIfChanged(_dangerBpmText, GameLocalization.L($"{Mathf.RoundToInt(sys.CurrentBpm)} BPM - Anomali Dekat", $"{Mathf.RoundToInt(sys.CurrentBpm)} BPM - Anomaly Near"));
             if (sys.IsPlayerSeatedOnChair)
             {
-                _dangerActionText.text = GameLocalization.L("Aman di kursi. Scan dengan [C]", "Safe on chair. Scan with [C]");
+                SetTextIfChanged(_dangerActionText, GameLocalization.L("Aman di kursi. Scan dengan [C]", "Safe on chair. Scan with [C]"));
                 _dangerActionText.color = ColSafeJade;
                 _dangerProgressFill.rectTransform.sizeDelta = new Vector2(0f, 8f);
             }
             else
             {
-                _dangerActionText.text = GameLocalization.L($"Duduk [E]! ({sys.AnomalyDamageRemainSeconds:0.0} dtk)", $"Sit [E]! ({sys.AnomalyDamageRemainSeconds:0.0}s)");
-                _dangerActionText.color = new Color(1f, 0.85f, 0.45f, 1f);
+                SetTextIfChanged(_dangerActionText, GameLocalization.L($"Duduk [E]! ({sys.AnomalyDamageRemainSeconds:0.0} dtk)", $"Sit [E]! ({sys.AnomalyDamageRemainSeconds:0.0}s)"));
+                _dangerActionText.color = new Color(0.96f, 0.78f, 0.76f, 1f);
                 _dangerProgressFill.rectTransform.sizeDelta = new Vector2(428f * sys.AnomalyDamageProgress, 8f);
             }
         }
@@ -1115,7 +1193,7 @@ public class WarungUISystem : MonoBehaviour
         if (!string.IsNullOrEmpty(bannerTxt))
         {
             _bannerCard.SetActive(true);
-            _bannerText.text = bannerTxt;
+            SetTextIfChanged(_bannerText, bannerTxt);
             Color semantic = sys.SystemBannerColor;
             semantic.a = 0.92f;
             _bannerBg.color = semantic;
@@ -1127,8 +1205,10 @@ public class WarungUISystem : MonoBehaviour
             _bannerCard.SetActive(false);
         }
 
-        // Inventory Hotbar (Ikon prosedural + jumlah nyata + highlight slot aktif)
-        SateTorchController sateCtrl = FindObjectOfType<SateTorchController>();
+        // Inventory Hotbar (cache controller reference instead of FindObjectOfType every frame)
+        if (_cachedSateCtrl == null)
+            _cachedSateCtrl = FindObjectOfType<SateTorchController>();
+        SateTorchController sateCtrl = _cachedSateCtrl;
         bool torchOn = sateCtrl != null && sateCtrl.IsTorchOn;
         if (PlayerInventorySystem.Instance != null)
         {
@@ -1142,10 +1222,10 @@ public class WarungUISystem : MonoBehaviour
                 if (_invSlotActiveBars[i] != null)
                     _invSlotActiveBars[i].color = isSel ? ColAccentAmber : new Color(ColHairline.r, ColHairline.g, ColHairline.b, 0.35f);
                 _invSlotIconImgs[i].color = views[i].isOwned ? Color.white : new Color(1f, 1f, 1f, 0.34f);
-                _invSlotCountTexts[i].text = views[i].countLabel;
+                SetTextIfChanged(_invSlotCountTexts[i], views[i].countLabel);
                 _invSlotCountTexts[i].color = views[i].isActive ? ColAccentAmber : ColTextMuted;
             }
-            _invHintText.text = views[selectedIdx].title;
+            SetTextIfChanged(_invHintText, views[selectedIdx].title);
         }
 
         // Contextual [F] Keycap Prompt (tampilkan keycap [F] hanya jika aksi memakai tombol F)
@@ -1156,7 +1236,7 @@ public class WarungUISystem : MonoBehaviour
             bool hasFKeyAction = fPrompt.StartsWith("[F] ");
             if (_fKeycapObj != null)
                 _fKeycapObj.SetActive(hasFKeyAction);
-            _fPromptText.text = hasFKeyAction ? fPrompt.Substring(4) : fPrompt;
+            SetTextIfChanged(_fPromptText, hasFKeyAction ? fPrompt.Substring(4) : fPrompt);
             _fPromptText.alignment = hasFKeyAction ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
             SetRect(_fPromptText.rectTransform, hasFKeyAction ? 36f : 10f, 0f, hasFKeyAction ? 202f : 228f, 30f, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(0f, 0.5f));
         }
@@ -1169,20 +1249,20 @@ public class WarungUISystem : MonoBehaviour
         _cookCard.SetActive(showCook);
         if (showCook && sateCtrl != null)
         {
-            _cookText.text = sateCtrl.IsSateCooked
+            SetTextIfChanged(_cookText, sateCtrl.IsSateCooked
                 ? GameLocalization.L("Matang  [F]", "Cooked  [F]")
-                : GameLocalization.L($"Membakar {sateCtrl.CookProgressNormalized * 100f:0}%", $"Grilling {sateCtrl.CookProgressNormalized * 100f:0}%");
+                : GameLocalization.L($"Membakar {sateCtrl.CookProgressNormalized * 100f:0}%", $"Grilling {sateCtrl.CookProgressNormalized * 100f:0}%"));
             _cookProgressFill.color = sateCtrl.IsSateCooked ? ColSafeJade : ColAccentAmber;
             _cookProgressFill.rectTransform.sizeDelta = new Vector2(220f * sateCtrl.CookProgressNormalized, 5f);
         }
 
         bool camOpen = sys.IsCameraOpen;
         _cameraHeaderText.gameObject.SetActive(camOpen || sys.IsAnomalyThreatActive);
-        _cameraHeaderText.text = camOpen
+        SetTextIfChanged(_cameraHeaderText, camOpen
             ? GameLocalization.L("SCAN AKTIF", "SCAN ACTIVE")
-            : GameLocalization.L("ANCAMAN!", "THREAT!");
+            : GameLocalization.L("ANCAMAN!", "THREAT!"));
         _cameraHeaderText.color = camOpen ? ColSafeJade : ColDangerCrimson;
-        _cameraToggleBtnLabel.text = camOpen ? GameLocalization.L("Tutup [C]", "Close [C]") : GameLocalization.L("Kamera [C]", "Camera [C]");
+        SetTextIfChanged(_cameraToggleBtnLabel, camOpen ? GameLocalization.L("Tutup [C]", "Close [C]") : GameLocalization.L("Kamera [C]", "Camera [C]"));
         _cameraScanBtn.gameObject.SetActive(camOpen);
         _scannerOverlayRoot.SetActive(camOpen);
         _scannerFlashOverlay.color = new Color(0.85f, 1f, 0.92f, Mathf.Clamp01(sys.CameraFlashAlpha * 0.45f));
@@ -1193,9 +1273,10 @@ public class WarungUISystem : MonoBehaviour
             _scannerLineRect.anchoredPosition = new Vector2(0f, lineY);
 
             PembeliController target = sys.CurrentScannerTarget;
-            if (target != null && Camera.main != null)
+            Camera mainCam = GetCachedMainCamera();
+            if (target != null && mainCam != null)
             {
-                Vector3 sp = Camera.main.WorldToScreenPoint(target.GetHeadOrChestWorldPosition());
+                Vector3 sp = mainCam.WorldToScreenPoint(target.GetHeadOrChestWorldPosition());
                 if (sp.z > 0.5f)
                 {
                     Vector2 canvasPos = ScreenToCanvasPos(new Vector2(sp.x, sp.y));
@@ -1271,7 +1352,7 @@ public class WarungUISystem : MonoBehaviour
     private void UpdateOverheadBubbles(AnomalyCameraAndSeatSystem sys)
     {
         bool hideBubbles = sys.IsCameraOpen;
-        Camera cam = Camera.main;
+        Camera cam = GetCachedMainCamera();
         _bubbleCandidates.Clear();
         _placedBubbleRects.Clear();
 
@@ -1829,6 +1910,10 @@ public class WarungUISystem : MonoBehaviour
         StyleSegmentedOption(_fpsBtns[0], _fpsBtnLabels[0], "30 FPS", targetFps == 30);
         StyleSegmentedOption(_fpsBtns[1], _fpsBtnLabels[1], "60 FPS", targetFps == 60);
 
+        bool isFs = db.isFullscreen;
+        StyleSegmentedOption(_displayBtns[0], _displayBtnLabels[0], GameLocalization.L("Layar Penuh", "Fullscreen"), isFs);
+        StyleSegmentedOption(_displayBtns[1], _displayBtnLabels[1], GameLocalization.L("Jendela", "Windowed"), !isFs);
+
         bool diffLocked = IsDifficultyLockedInGameplay();
         if (_diffLabelText != null)
         {
@@ -1871,29 +1956,27 @@ public class WarungUISystem : MonoBehaviour
 
         label.text = text;
         if (isLocked)
-            label.color = isSelected ? new Color(0.95f, 0.72f, 0.45f, 0.90f) : new Color(ColTextMuted.r, ColTextMuted.g, ColTextMuted.b, 0.50f);
+            label.color = isSelected ? new Color(0.95f, 0.72f, 0.70f, 0.90f) : new Color(ColTextMuted.r, ColTextMuted.g, ColTextMuted.b, 0.50f);
         else
-            label.color = isSelected ? new Color(0.05f, 0.06f, 0.09f, 1f) : ColTextParchment;
+            label.color = isSelected ? Color.white : ColTextParchment;
 
         ColorBlock cb = btn.colors;
-        cb.normalColor = isSelected ? ColAccentAmber : new Color(0.122f, 0.149f, 0.204f, 0.94f);
-        cb.highlightedColor = isSelected ? ColAccentAmberHover : new Color(0.184f, 0.220f, 0.298f, 0.98f);
+        cb.normalColor = isSelected ? ColAccentAmber : new Color(0.098f, 0.122f, 0.165f, 0.94f);
+        cb.highlightedColor = isSelected ? ColAccentAmberHover : new Color(0.149f, 0.184f, 0.247f, 0.98f);
         cb.selectedColor = cb.highlightedColor;
-        cb.pressedColor = isSelected ? new Color(0.76f, 0.40f, 0.12f, 1f) : new Color(0.086f, 0.102f, 0.141f, 1f);
+        cb.pressedColor = isSelected ? ColAccentCrimsonPressed : new Color(0.071f, 0.086f, 0.122f, 1f);
         cb.disabledColor = isSelected
-            ? new Color(0.42f, 0.24f, 0.10f, 0.72f)
-            : new Color(0.075f, 0.090f, 0.125f, 0.55f);
+            ? new Color(0.42f, 0.13f, 0.12f, 0.72f)
+            : new Color(0.067f, 0.082f, 0.114f, 0.55f);
         btn.colors = cb;
     }
 
     private void ApplyLanguageStrings()
     {
         if (_menuTitleAccentText != null)
-            _menuTitleAccentText.text = GameLocalization.L("MALAM ANOMALI", "NIGHT ANOMALIES");
+            _menuTitleAccentText.text = GameLocalization.L("SHIFT MALAM  //  00:00 - 03:00", "NIGHT SHIFT  //  00:00 - 03:00");
         if (_menuLeadText != null)
-            _menuLeadText.text = GameLocalization.L(
-                "Layani pembeli malam, kenali penyamaran anomali, bertahan hingga fajar.",
-                "Serve midnight guests, expose disguised anomalies, survive till dawn.");
+            _menuLeadText.text = GameLocalization.L("BERTAHAN 3 MALAM BERTURUT-TURUT", "3-NIGHT SURVIVAL SHIFT");
         if (_newGameBtnLabel != null)
             _newGameBtnLabel.text = GameLocalization.L("Mulai Shift Baru", "Start New Shift");
         if (_saveSlotsMenuLabel != null)
@@ -1943,6 +2026,8 @@ public class WarungUISystem : MonoBehaviour
             _gfxLabelText.text = GameLocalization.L("Kualitas Grafik", "Graphics Quality");
         if (_fpsLabelText != null)
             _fpsLabelText.text = GameLocalization.L("Batas Frame Rate (FPS)", "Target Frame Rate (FPS)");
+        if (_displayLabelText != null)
+            _displayLabelText.text = GameLocalization.L("Mode Tampilan", "Display Mode");
         if (_diffLabelText != null)
         {
             bool diffLocked = IsDifficultyLockedInGameplay();
@@ -2094,7 +2179,7 @@ public class WarungUISystem : MonoBehaviour
         cb.normalColor = ColAccentAmber;
         cb.highlightedColor = ColAccentAmberHover;
         cb.selectedColor = ColAccentAmberHover;
-        cb.pressedColor = new Color(0.76f, 0.40f, 0.12f, 1f);
+        cb.pressedColor = ColAccentCrimsonPressed;
         cb.disabledColor = new Color(0.18f, 0.20f, 0.25f, 0.55f);
         cb.fadeDuration = 0.08f;
         btn.colors = cb;
@@ -2104,9 +2189,9 @@ public class WarungUISystem : MonoBehaviour
         btn.navigation = nav;
 
         if (onClick != null)
-            btn.onClick.AddListener(() => onClick());
+            btn.onClick.AddListener(() => { PlayUiClickSfx(); onClick(); });
 
-        labelRef = CreateText("Label", obj.transform, label, 14, FontStyle.Bold, new Color(0.05f, 0.06f, 0.09f, 1f), TextAnchor.MiddleCenter);
+        labelRef = CreateText("Label", obj.transform, label, 14, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
         StretchFull(labelRef.rectTransform);
         return btn;
     }
@@ -2127,11 +2212,11 @@ public class WarungUISystem : MonoBehaviour
 
         Button btn = obj.AddComponent<Button>();
         ColorBlock cb = btn.colors;
-        cb.normalColor = new Color(0.122f, 0.149f, 0.204f, 0.94f);
-        cb.highlightedColor = new Color(0.184f, 0.220f, 0.298f, 0.98f);
-        cb.selectedColor = new Color(0.184f, 0.220f, 0.298f, 0.98f);
-        cb.pressedColor = new Color(0.086f, 0.102f, 0.141f, 1f);
-        cb.disabledColor = new Color(0.086f, 0.102f, 0.141f, 0.45f);
+        cb.normalColor = new Color(0.098f, 0.122f, 0.165f, 0.94f);
+        cb.highlightedColor = new Color(0.149f, 0.184f, 0.247f, 0.98f);
+        cb.selectedColor = new Color(0.149f, 0.184f, 0.247f, 0.98f);
+        cb.pressedColor = new Color(0.071f, 0.086f, 0.122f, 1f);
+        cb.disabledColor = new Color(0.071f, 0.086f, 0.122f, 0.45f);
         cb.fadeDuration = 0.08f;
         btn.colors = cb;
 
@@ -2140,7 +2225,7 @@ public class WarungUISystem : MonoBehaviour
         btn.navigation = nav;
 
         if (onClick != null)
-            btn.onClick.AddListener(() => onClick());
+            btn.onClick.AddListener(() => { PlayUiClickSfx(); onClick(); });
 
         labelRef = CreateText("Label", obj.transform, label, 13, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleCenter);
         StretchFull(labelRef.rectTransform);
@@ -2166,7 +2251,7 @@ public class WarungUISystem : MonoBehaviour
         cb.normalColor = new Color(0f, 0f, 0f, 0f);
         cb.highlightedColor = ColRowHover;
         cb.selectedColor = ColRowHover;
-        cb.pressedColor = new Color(0.176f, 0.212f, 0.286f, 0.96f);
+        cb.pressedColor = new Color(0.149f, 0.184f, 0.247f, 0.96f);
         cb.disabledColor = new Color(0f, 0f, 0f, 0f);
         cb.fadeDuration = 0.08f;
         btn.colors = cb;
@@ -2176,7 +2261,7 @@ public class WarungUISystem : MonoBehaviour
         btn.navigation = nav;
 
         if (onClick != null)
-            btn.onClick.AddListener(() => onClick());
+            btn.onClick.AddListener(() => { PlayUiClickSfx(); onClick(); });
 
         labelRef = CreateText("Label", obj.transform, label, 16, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
         AddSoftShadow(labelRef.gameObject);
@@ -2496,6 +2581,77 @@ public class WarungUISystem : MonoBehaviour
                 }
             }
         }
+    }
+
+    private void BuildSurveillanceFrame(Transform parent)
+    {
+        Color bracketCol = new Color(ColTextMuted.r, ColTextMuted.g, ColTextMuted.b, 0.42f);
+        CreateCornerBracket("CornerTL", parent, 18f, -18f, new Vector2(0f, 1f), 1f, -1f, bracketCol);
+        CreateCornerBracket("CornerTR", parent, -18f, -18f, new Vector2(1f, 1f), -1f, -1f, bracketCol);
+        CreateCornerBracket("CornerBL", parent, 18f, 18f, new Vector2(0f, 0f), 1f, 1f, bracketCol);
+        CreateCornerBracket("CornerBR", parent, -18f, 18f, new Vector2(1f, 0f), -1f, 1f, bracketCol);
+
+        Text feedStamp = CreateText("MenuFeedStamp", parent, "CCTV // GEROBAK MALAM", 11, FontStyle.Normal, new Color(ColTextMuted.r, ColTextMuted.g, ColTextMuted.b, 0.72f), TextAnchor.LowerRight, _monoFont);
+        SetRect(feedStamp.rectTransform, -32f, 26f, 260f, 20f, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f));
+    }
+
+    private void CreateCornerBracket(string name, Transform parent, float x, float y, Vector2 anchor, float dirX, float dirY, Color col)
+    {
+        GameObject hBar = CreateSolidBox(name + "_H", parent, col);
+        hBar.GetComponent<Image>().raycastTarget = false;
+        SetRect(hBar.GetComponent<RectTransform>(), x, y, 22f, 2f, anchor, anchor, new Vector2(dirX > 0f ? 0f : 1f, dirY > 0f ? 0f : 1f));
+
+        GameObject vBar = CreateSolidBox(name + "_V", parent, col);
+        vBar.GetComponent<Image>().raycastTarget = false;
+        SetRect(vBar.GetComponent<RectTransform>(), x, y, 2f, 22f, anchor, anchor, new Vector2(dirX > 0f ? 0f : 1f, dirY > 0f ? 0f : 1f));
+    }
+
+    private void SetupUiAudio()
+    {
+        _uiAudioSource = gameObject.AddComponent<AudioSource>();
+        _uiAudioSource.playOnAwake = false;
+        _uiAudioSource.loop = false;
+        _uiAudioSource.spatialBlend = 0f;
+
+        _uiClickClip = Resources.Load<AudioClip>("Sounds/klikmouse");
+        if (_uiClickClip == null)
+        {
+#if UNITY_EDITOR
+            _uiClickClip = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/sound/klikmouse.mp3")
+                        ?? UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Resources/Sounds/klikmouse.mp3");
+#endif
+        }
+        if (_uiClickClip == null)
+        {
+            AudioClip[] clips = Resources.FindObjectsOfTypeAll<AudioClip>();
+            for (int i = 0; i < clips.Length; i++)
+            {
+                if (clips[i] != null && clips[i].name.IndexOf("klikmouse", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _uiClickClip = clips[i];
+                    break;
+                }
+            }
+        }
+    }
+
+    private void PlayUiClickSfx()
+    {
+        if (_uiAudioSource != null && _uiClickClip != null)
+            _uiAudioSource.PlayOneShot(_uiClickClip, 0.72f * GameSaveManager.Database.masterVolume);
+    }
+
+    private Camera GetCachedMainCamera()
+    {
+        if (_cachedMainCam == null || !_cachedMainCam.isActiveAndEnabled)
+            _cachedMainCam = Camera.main;
+        return _cachedMainCam;
+    }
+
+    private static void SetTextIfChanged(Text txt, string value)
+    {
+        if (txt != null && !string.Equals(txt.text, value, StringComparison.Ordinal))
+            txt.text = value;
     }
 
     private static void BlendPixel(Texture2D tex, int x, int y, Color src)

@@ -9,13 +9,13 @@ public class SateTorchController : MonoBehaviour
 
     [Header("Pengaturan Klik 3 Detik (Torch)")]
     [SerializeField] private float holdDuration = 3.0f;
-    [SerializeField] private float maxInteractDistance = 900f;
+    [SerializeField] private float maxInteractDistance = 220f;
     [SerializeField] private bool startTorchOnInPlayMode = false;
 
     [Header("Pengaturan Ambil Sate (Tombol F Terpadu)")]
     [SerializeField] private KeyCode pickupKey = KeyCode.F;
     [SerializeField] private KeyCode restockKey = KeyCode.F;
-    [SerializeField] private float proximityPickupDistance = 550f;
+    [SerializeField] private float proximityPickupDistance = 115f;
     [SerializeField] private float sateCookDuration = 3f;
 
     [Header("Audio Bakar Torch")]
@@ -53,6 +53,14 @@ public class SateTorchController : MonoBehaviour
     private Color _statusBannerColor = new Color(0.95f, 0.42f, 0.08f, 0.92f);
 
     private static Texture2D _whiteTex;
+    private Camera _cachedMainCamera;
+
+    private Camera GetCachedMainCamera()
+    {
+        if (_cachedMainCamera == null || !_cachedMainCamera.isActiveAndEnabled)
+            _cachedMainCamera = Camera.main;
+        return _cachedMainCamera;
+    }
 
     public static SateTorchController Instance { get; private set; }
 
@@ -101,35 +109,25 @@ public class SateTorchController : MonoBehaviour
             }
             else
             {
-                foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+                Transform foundGrill = FindSceneTransformMatching(t =>
+                    t.name.ToLowerInvariant().Contains("sate") ||
+                    t.name == "scene (3)" ||
+                    t.name == "SM_Churrasqueira_3");
+                if (foundGrill != null)
                 {
-                    if (FindChildRecursive(root.transform, "SM_Churrasqueira_3") != null ||
-                        root.name.ToLowerInvariant().Contains("sate") ||
-                        root.name == "scene (3)")
-                    {
-                        sateRoot = root;
-                        break;
-                    }
+                    sateRoot = (foundGrill.name == "SM_Churrasqueira_3" && foundGrill.parent != null)
+                        ? foundGrill.parent.gameObject
+                        : foundGrill.gameObject;
                 }
             }
         }
 
         if (torchObject == null)
         {
-            foreach (GameObject root in gameObject.scene.GetRootGameObjects())
-            {
-                if (root.name.ToLowerInvariant().Contains("torch"))
-                {
-                    torchObject = root;
-                    break;
-                }
-                Transform childTorch = FindChildRecursive(root.transform, "Torch");
-                if (childTorch != null)
-                {
-                    torchObject = childTorch.gameObject;
-                    break;
-                }
-            }
+            Transform foundTorch = FindSceneTransformMatching(t =>
+                t.name == "Torch" || t.name.ToLowerInvariant().Contains("torch"));
+            if (foundTorch != null)
+                torchObject = foundTorch.gameObject;
         }
 
         if (torchObject != null)
@@ -354,29 +352,25 @@ public class SateTorchController : MonoBehaviour
         }
 
         // Tambahkan juga objek sate_maranggi jika ada di scene
-        foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+        foreach (MeshFilter mf in FindObjectsOfType<MeshFilter>(true))
         {
-            if (root == sateRoot || root == torchObject)
+            if (mf == null || mf.sharedMesh == null || mf.gameObject.scene != gameObject.scene)
+                continue;
+            if (sateRoot != null && (mf.transform == sateRoot.transform || mf.transform.IsChildOf(sateRoot.transform)))
+                continue;
+            if (torchObject != null && (mf.transform == torchObject.transform || mf.transform.IsChildOf(torchObject.transform)))
                 continue;
 
-            bool isExtraSate = root.name.ToLowerInvariant().Contains("sate") ||
-                               FindChildRecursive(root.transform, "mesh_0_0") != null;
+            string lower = mf.name.ToLowerInvariant();
+            string parentLower = mf.transform.parent != null ? mf.transform.parent.name.ToLowerInvariant() : "";
+            bool isExtraSate = lower == "mesh_0_0" || lower.Contains("sate") || parentLower.Contains("sate");
             if (!isExtraSate)
                 continue;
 
-            MeshFilter[] extraFilters = root.GetComponentsInChildren<MeshFilter>(true);
-            if (extraFilters.Length > 0)
-            {
-                foreach (MeshFilter mf in extraFilters)
-                {
-                    if (mf != null && mf.sharedMesh != null)
-                    {
-                        if (mf.GetComponent<Collider>() == null)
-                            mf.gameObject.AddComponent<BoxCollider>();
-                        _pickableSateItems.Add(mf.gameObject);
-                    }
-                }
-            }
+            if (mf.GetComponent<Collider>() == null)
+                mf.gameObject.AddComponent<BoxCollider>();
+            if (!_pickableSateItems.Contains(mf.gameObject))
+                _pickableSateItems.Add(mf.gameObject);
         }
 
         foreach (GameObject item in _pickableSateItems)
@@ -386,6 +380,32 @@ public class SateTorchController : MonoBehaviour
             _sateBaseLocalPositions[item] = item.transform.localPosition;
             _sateBaseLocalRotations[item] = item.transform.localRotation;
         }
+    }
+
+    private Transform FindSceneTransformMatching(System.Predicate<Transform> predicate)
+    {
+        foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+        {
+            Transform hit = FindTransformRecursivePredicate(root.transform, predicate);
+            if (hit != null)
+                return hit;
+        }
+        return null;
+    }
+
+    private static Transform FindTransformRecursivePredicate(Transform t, System.Predicate<Transform> predicate)
+    {
+        if (t == null)
+            return null;
+        if (predicate(t))
+            return t;
+        for (int i = 0; i < t.childCount; i++)
+        {
+            Transform hit = FindTransformRecursivePredicate(t.GetChild(i), predicate);
+            if (hit != null)
+                return hit;
+        }
+        return null;
     }
 
     private static bool IsGrillFrameOrCharcoal(Transform t)
@@ -587,9 +607,10 @@ public class SateTorchController : MonoBehaviour
             InitializePickableSateItems();
         }
 
-        _isHoveringSate = !AnomalyCameraAndSeatSystem.IsMouseOverRightCameraPanel() &&
-                          CheckIfAimingOrClickingSate(out _clickScreenPos, out _highlightedSate);
         _isNearSate = CheckIfNearSateGrill();
+        _isHoveringSate = _isNearSate &&
+                          !AnomalyCameraAndSeatSystem.IsMouseOverRightCameraPanel() &&
+                          CheckIfAimingOrClickingSate(out _clickScreenPos, out _highlightedSate);
         UpdateSateCooking(Time.deltaTime);
         AnimateSateOnGrill();
 
@@ -649,7 +670,7 @@ public class SateTorchController : MonoBehaviour
 
     public bool TryToggleTorchFromHeldItem()
     {
-        if (!_isHoveringSate && !_isNearSate)
+        if (!CheckIfNearSateGrill())
             return false;
 
         SetTorchState(!_isTorchOn);
@@ -659,7 +680,7 @@ public class SateTorchController : MonoBehaviour
 
     public bool TryHandleFInteraction()
     {
-        if (!_isHoveringSate && !_isNearSate)
+        if (!CheckIfNearSateGrill())
             return false;
 
         if (PlayerInventorySystem.Instance != null)
@@ -754,6 +775,14 @@ public class SateTorchController : MonoBehaviour
 
     private void TryPickupSate()
     {
+        if (!CheckIfNearSateGrill())
+        {
+            ShowBanner(
+                GameLocalization.L("DEKATI SATE (~1M) UNTUK MENGAMBIL!", "MOVE CLOSER TO THE SATAY (~1M) TO TAKE IT!"),
+                new Color(0.84f, 0.24f, 0.20f, 0.94f), 2.0f);
+            return;
+        }
+
         if (GetRemainingSateCount() == 0)
         {
             ShowBanner(
@@ -966,7 +995,7 @@ public class SateTorchController : MonoBehaviour
 
     private GameObject FindBestAvailableSateToPickup()
     {
-        Camera cam = Camera.main;
+        Camera cam = GetCachedMainCamera();
         Ray lookRay = cam != null
             ? cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
             : new Ray(transform.position, transform.forward);
@@ -1057,8 +1086,22 @@ public class SateTorchController : MonoBehaviour
             ? _grillProximityBounds.ClosestPoint(_sellerTransform.position)
             : _grillTransform.position;
         Vector2 sellerXZ = new Vector2(_sellerTransform.position.x, _sellerTransform.position.z);
-        Vector2 targetXZ = new Vector2(target.x, target.z);
-        return Vector2.Distance(sellerXZ, targetXZ) <= maxDistance;
+        float minDistXZ = Vector2.Distance(sellerXZ, new Vector2(target.x, target.z));
+
+        for (int i = 0; i < _pickableSateItems.Count; i++)
+        {
+            GameObject item = _pickableSateItems[i];
+            if (item == null || !item.activeInHierarchy)
+                continue;
+
+            Renderer r = item.GetComponentInChildren<Renderer>();
+            Vector3 itemPoint = r != null ? r.bounds.ClosestPoint(_sellerTransform.position) : item.transform.position;
+            float itemDistXZ = Vector2.Distance(sellerXZ, new Vector2(itemPoint.x, itemPoint.z));
+            if (itemDistXZ < minDistXZ)
+                minDistXZ = itemDistXZ;
+        }
+
+        return minDistXZ <= maxDistance;
     }
 
     private bool CheckIfAimingOrClickingSate(out Vector2 screenPos, out GameObject hitSpecificSate)
@@ -1066,7 +1109,7 @@ public class SateTorchController : MonoBehaviour
         screenPos = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
         hitSpecificSate = null;
 
-        Camera cam = Camera.main;
+        Camera cam = GetCachedMainCamera();
         if (cam == null)
             return false;
 

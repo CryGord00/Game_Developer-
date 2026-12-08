@@ -155,7 +155,15 @@ public class PembeliController : MonoBehaviour
 
     private GameObject _heldSateProp;
     private AudioSource _footstepAudio;
+    private Camera _cachedMainCamera;
     private static AudioSource _sharedCoinAudioSource;
+
+    private Camera GetCachedMainCamera()
+    {
+        if (_cachedMainCamera == null || !_cachedMainCamera.isActiveAndEnabled)
+            _cachedMainCamera = Camera.main;
+        return _cachedMainCamera;
+    }
     private static AudioClip _sharedCoinClip;
     private bool _bonesInitialized;
 
@@ -644,12 +652,25 @@ public class PembeliController : MonoBehaviour
 
         _sateController = FindObjectOfType<SateTorchController>();
 
-        foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+        if (_gerobakTransform == null)
         {
-            if (root != null && (root.name.ToLowerInvariant().Contains("gerobak") || FindChildRecursive(root.transform, "gerobak_mergetex") != null))
+            GameObject gerobakObj = GameObject.Find("gerobak");
+            if (gerobakObj != null)
             {
-                _gerobakTransform = root.transform;
-                break;
+                _gerobakTransform = gerobakObj.transform;
+            }
+            else
+            {
+                foreach (GameObject root in gameObject.scene.GetRootGameObjects())
+                {
+                    if (root == null) continue;
+                    Transform found = FindChildRecursive(root.transform, "gerobak") ?? FindChildRecursive(root.transform, "gerobak_mergetex");
+                    if (found != null)
+                    {
+                        _gerobakTransform = (found.name == "gerobak_mergetex" && found.parent != null) ? found.parent : found;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -727,23 +748,34 @@ public class PembeliController : MonoBehaviour
         {
             if (root == null || root == gameObject)
                 continue;
+            CollectObstacleBoundsRecursive(root.transform);
+        }
+    }
 
-            string lower = root.name.ToLowerInvariant();
-            bool isChairOrTableGroup = lower == "scene (1)" || lower == "scene (2)" || lower == "scene (4)" ||
-                                       FindChildRecursive(root.transform, "Cube.010_Meja Plastik 2 _0 (1)") != null;
+    private void CollectObstacleBoundsRecursive(Transform t)
+    {
+        if (t == null || t == transform)
+            return;
 
-            if (isChairOrTableGroup)
+        string lower = t.name.ToLowerInvariant();
+        bool isChairOrTableGroup = lower == "scene (1)" || lower == "scene (2)" || lower == "scene (4)" ||
+                                   lower.Contains("meja plastik") || lower.Contains("kursi plastik");
+
+        if (isChairOrTableGroup)
+        {
+            MeshRenderer[] childRenderers = t.GetComponentsInChildren<MeshRenderer>(true);
+            foreach (MeshRenderer mr in childRenderers)
             {
-                MeshRenderer[] childRenderers = root.GetComponentsInChildren<MeshRenderer>(true);
-                foreach (MeshRenderer mr in childRenderers)
+                if (mr != null && mr.enabled && mr.bounds.size.sqrMagnitude > 1f)
                 {
-                    if (mr != null && mr.enabled && mr.bounds.size.sqrMagnitude > 1f)
-                    {
-                        _obstacleBounds.Add(mr.bounds);
-                    }
+                    _obstacleBounds.Add(mr.bounds);
                 }
             }
+            return;
         }
+
+        for (int i = 0; i < t.childCount; i++)
+            CollectObstacleBoundsRecursive(t.GetChild(i));
     }
 
     private void CacheBones()
@@ -1676,7 +1708,7 @@ public class PembeliController : MonoBehaviour
             !AnomalyCameraAndSeatSystem.Instance.IsSellerInServiceArea())
             return false;
 
-        Camera cam = Camera.main;
+        Camera cam = GetCachedMainCamera();
         Vector3 playerPos = _penjualTransform != null
             ? _penjualTransform.position
             : (cam != null ? cam.transform.position : transform.position);
@@ -1903,6 +1935,13 @@ public class PembeliController : MonoBehaviour
             idleHeadRoll = 26f * Mathf.Sin(time * 42f);
             idleHeadPitch = -14f;
             walkHeadRoll = 22f * Mathf.Sin(time * 38f);
+        }
+        else if (_isDisguisedAsHuman)
+        {
+            // Tatapan agak miring tidak wajar saat diam menunggu di gerobak
+            float eerieTilt = Mathf.Sin(time * 0.85f + DisplayBuyerNumber * 1.1f) * 9.5f + 5.5f;
+            idleHeadRoll = eerieTilt;
+            idleHeadPitch = -4.5f;
         }
         else if (_state == BuyerState.GreetingAndOrdering)
         {
@@ -2444,7 +2483,7 @@ public class PembeliController : MonoBehaviour
 
     private void DrawOverheadSpeechBubble()
     {
-        Camera cam = Camera.main;
+        Camera cam = GetCachedMainCamera();
         if (cam == null)
             return;
 

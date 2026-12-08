@@ -88,6 +88,7 @@ public class WarungSaveDatabase
     public int targetFps = 60;          // 30 atau 60
     public int languageIndex = 0;       // 0 = Indonesia, 1 = English
     public int difficultyTier = 1;      // 0 = Mudah/Easy, 1 = Normal, 2 = Susah/Hard
+    public bool isFullscreen = true;
     public List<WarungSaveSlotData> slots = new List<WarungSaveSlotData>();
 }
 
@@ -379,6 +380,13 @@ public static class GameSaveManager
         SaveDatabaseToDisk(out _);
     }
 
+    public static void UpdateFullscreen(bool fullscreen)
+    {
+        Database.isFullscreen = fullscreen;
+        ApplyAllSettings();
+        SaveDatabaseToDisk(out _);
+    }
+
     public static void ApplyAudioAndCameraSettings()
     {
         ApplyAllSettings();
@@ -396,14 +404,14 @@ public static class GameSaveManager
             cam.SetMouseSensitivity(_cachedDb.mouseSensitivity);
         }
 
-        // Terapkan Kualitas Grafik (0 = Low, 1 = Medium, 2 = High)
+        // Terapkan Kualitas Grafik dengan perbedaan visual & performa nyata untuk skala scene (100x cm)
         int tier = Mathf.Clamp(_cachedDb.graphicsQualityTier, 0, 2);
         int levelCount = QualitySettings.names != null ? QualitySettings.names.Length : 0;
         if (levelCount > 0)
         {
             int targetIdx = tier == 0
                 ? Mathf.Min(1, levelCount - 1)
-                : (tier == 1 ? Mathf.Clamp(levelCount / 2 - 1, 0, levelCount - 1) : Mathf.Min(3, levelCount - 1));
+                : (tier == 1 ? Mathf.Clamp(2, 0, levelCount - 1) : levelCount - 1);
             if (levelCount <= 3)
                 targetIdx = Mathf.Clamp(tier, 0, levelCount - 1);
             QualitySettings.SetQualityLevel(targetIdx, true);
@@ -412,24 +420,62 @@ public static class GameSaveManager
         if (tier == 0)
         {
             QualitySettings.shadows = ShadowQuality.Disable;
+            QualitySettings.shadowResolution = ShadowResolution.Low;
+            QualitySettings.shadowDistance = 0f;
             QualitySettings.antiAliasing = 0;
             QualitySettings.pixelLightCount = 1;
             QualitySettings.globalTextureMipmapLimit = 1;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.Disable;
+            QualitySettings.softParticles = false;
+            QualitySettings.lodBias = 0.55f;
+
+            RenderSettings.fog = false;
+            if (cam != null && cam.GetComponent<Camera>() != null)
+                cam.GetComponent<Camera>().farClipPlane = 4500f;
         }
         else if (tier == 1)
         {
             QualitySettings.shadows = ShadowQuality.HardOnly;
+            QualitySettings.shadowResolution = ShadowResolution.Medium;
+            QualitySettings.shadowDistance = 2600f;
+            QualitySettings.shadowCascades = 2;
             QualitySettings.antiAliasing = 2;
             QualitySettings.pixelLightCount = 2;
             QualitySettings.globalTextureMipmapLimit = 0;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.Enable;
+            QualitySettings.softParticles = false;
+            QualitySettings.lodBias = 1.0f;
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.043f, 0.059f, 0.090f, 1f);
+            RenderSettings.fogDensity = 0.00018f;
+            if (cam != null && cam.GetComponent<Camera>() != null)
+                cam.GetComponent<Camera>().farClipPlane = 8800f;
         }
         else
         {
             QualitySettings.shadows = ShadowQuality.All;
+            QualitySettings.shadowResolution = ShadowResolution.VeryHigh;
+            QualitySettings.shadowDistance = 5800f;
+            QualitySettings.shadowCascades = 4;
             QualitySettings.antiAliasing = 4;
             QualitySettings.pixelLightCount = 4;
             QualitySettings.globalTextureMipmapLimit = 0;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            QualitySettings.softParticles = true;
+            QualitySettings.lodBias = 1.85f;
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.047f, 0.067f, 0.102f, 1f);
+            RenderSettings.fogDensity = 0.00024f;
+            if (cam != null && cam.GetComponent<Camera>() != null)
+                cam.GetComponent<Camera>().farClipPlane = 15000f;
         }
+
+        if (Screen.fullScreen != _cachedDb.isFullscreen)
+            Screen.fullScreen = _cachedDb.isFullscreen;
 
         // Terapkan Target FPS (Matikan VSync agar targetFrameRate berlaku akurat)
         QualitySettings.vSyncCount = 0;
