@@ -75,6 +75,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private bool _runLostAnyHeart;
     private WarungEndingType _currentEndingType = WarungEndingType.None;
     private bool _isPaused;
+    private bool _isTransitioning;
     private PembeliController _currentScannerTarget;
 
     // Nyawa Penjual (3 Hati di Kiri Atas) & Status Ending (Win / Game Over)
@@ -161,6 +162,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     public bool IsGameWon => _isGameWon;
     public bool IsMainMenuOpen => _isMainMenuOpen;
     public bool IsPaused => _isPaused;
+    public bool IsTransitioning => _isTransitioning;
     public bool IsEndingActive => _isGameOver || _isGameWon;
     public WarungEndingType CurrentEndingType => _currentEndingType;
     public float GameOverElapsedTime => _gameOverElapsedTime;
@@ -892,7 +894,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             return;
         }
 
-        if (_isPaused)
+        if (_isPaused || _isTransitioning)
         {
             StopAllAnomalyAudioImmediate();
             _wasAnomalyThreatActive = false;
@@ -1488,6 +1490,16 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     public void ResumeFromPause()
     {
         _isPaused = false;
+    }
+
+    public void SetTransitioning(bool transitioning)
+    {
+        _isTransitioning = transitioning;
+        if (transitioning)
+        {
+            StopAllAnomalyAudioImmediate();
+            _wasAnomalyThreatActive = false;
+        }
     }
 
     public bool SaveCurrentShiftToSlot(int slotIndex, out string errorMessage)

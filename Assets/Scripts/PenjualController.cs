@@ -315,7 +315,8 @@ public class PenjualController : MonoBehaviour
                                     (AnomalyCameraAndSeatSystem.Instance.IsGameOver ||
                                      AnomalyCameraAndSeatSystem.Instance.IsEndingActive ||
                                      AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
-                                     AnomalyCameraAndSeatSystem.Instance.IsPaused);
+                                     AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+                                     AnomalyCameraAndSeatSystem.Instance.IsTransitioning);
         if (EndingCutsceneController.Instance != null && EndingCutsceneController.Instance.IsPlayingCutscene)
             isBlockedByUiOrState = true;
 

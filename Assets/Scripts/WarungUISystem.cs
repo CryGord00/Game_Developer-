@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -29,7 +30,8 @@ public class WarungUISystem : MonoBehaviour
         None = 0,
         SaveSlots = 1,
         EndingsArchive = 2,
-        Settings = 3
+        Settings = 3,
+        Credits = 4
     }
 
     private Font _uiFont;
@@ -55,6 +57,16 @@ public class WarungUISystem : MonoBehaviour
     private GameObject _pauseRoot;
     private GameObject _cutsceneRoot;
     private GameObject _endingSummaryRoot;
+    private GameObject _endingSummaryCard;
+    private GameObject _levelTransitionRoot;
+    private CanvasGroup _transitionCanvasGroup;
+    private GameObject _transitionTitleCard;
+    private Image _transitionRecDot;
+    private Text _transitionCamTagText;
+    private Text _transitionNightTitleText;
+    private Text _transitionNightSubText;
+    private Text _transitionHintText;
+    private Coroutine _transitionCoroutine;
 
     // Main Menu dynamic refs
     private Text _menuStatusText;
@@ -65,11 +77,13 @@ public class WarungUISystem : MonoBehaviour
     private Button _saveCloseBtn;
     private Button _archCloseBtn;
     private Button _setCloseBtn;
+    private Button _creditsCloseBtn;
 
     private GameObject _modalBackdrop;
     private GameObject _saveSlotsModal;
     private GameObject _archiveModal;
     private GameObject _settingsModal;
+    private GameObject _creditsModal;
     private MenuSubModal _activeModal = MenuSubModal.None;
     private int _pendingDeleteSlot = -1;
     private bool _pendingResetArchive;
@@ -116,6 +130,7 @@ public class WarungUISystem : MonoBehaviour
     private Text _saveSlotsMenuLabel;
     private Text _archiveMenuLabel;
     private Text _settingsMenuLabel;
+    private Text _creditsMenuLabel;
     private Text _quitMenuLabel;
     private Text _menuFooterText;
     private Text _hudBottomKeysText;
@@ -135,6 +150,9 @@ public class WarungUISystem : MonoBehaviour
     private Text _diffLabelText;
     private Text _langLabelText;
     private Text _savePathNoteText;
+    private Text _creditsModalTitleText;
+    private Text _creditsModalCloseLabel;
+    private Text _creditsFooterText;
     private Text _pauseTitleText;
     private Text _pauseResumeLabel;
     private Text _pauseSaveLabel;
@@ -238,6 +256,7 @@ public class WarungUISystem : MonoBehaviour
     private WarungEndingType _lastRenderedSummaryEnding = WarungEndingType.None;
     private bool _wasMainMenuOpen = true;
     private bool _wasPaused;
+    private bool _wasEndingSummary;
 
     public bool IsModalOpen => _activeModal != MenuSubModal.None;
 
@@ -322,6 +341,7 @@ public class WarungUISystem : MonoBehaviour
         BuildCutsceneRoot(canvasObj.transform);
         BuildEndingSummaryRoot(canvasObj.transform);
         BuildSharedModals(canvasObj.transform);
+        BuildLevelTransitionOverlay(canvasObj.transform);
         ApplyLanguageStrings();
     }
 
@@ -372,7 +392,7 @@ public class WarungUISystem : MonoBehaviour
         {
             if (AnomalyCameraAndSeatSystem.Instance != null)
             {
-                AnomalyCameraAndSeatSystem.Instance.StartNewShiftFromMenu(GameSaveManager.ActiveSlotIndex);
+                PlayLevelTransition(1, () => AnomalyCameraAndSeatSystem.Instance.StartNewShiftFromMenu(GameSaveManager.ActiveSlotIndex));
             }
         }, out _newGameBtnLabel);
         SetRect(_newGameBtn.GetComponent<RectTransform>(), 58f, -214f, 240f, 44f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
@@ -389,7 +409,8 @@ public class WarungUISystem : MonoBehaviour
             if (AnomalyCameraAndSeatSystem.Instance != null && GameSaveManager.HasAnySaveData())
             {
                 int recentSlot = GameSaveManager.GetMostRecentSlotIndex();
-                AnomalyCameraAndSeatSystem.Instance.ContinueFromSaveSlot(recentSlot);
+                int targetLvl = GameSaveManager.GetSlot(recentSlot).currentLevel;
+                PlayLevelTransition(targetLvl, () => AnomalyCameraAndSeatSystem.Instance.ContinueFromSaveSlot(recentSlot));
             }
         }, out _continueBtnLabel);
         SetRect(_continueBtn.GetComponent<RectTransform>(), 58f, y, 310f, 38f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
@@ -405,6 +426,10 @@ public class WarungUISystem : MonoBehaviour
 
         Button settingsBtn = CreateTypographicMenuItem("BtnSettings", _mainMenuRoot.transform, "Pengaturan", () => OpenModal(MenuSubModal.Settings, fromPause: false), out _settingsMenuLabel);
         SetRect(settingsBtn.GetComponent<RectTransform>(), 58f, y, 310f, 38f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        y -= rowH;
+
+        Button creditsBtn = CreateTypographicMenuItem("BtnCredits", _mainMenuRoot.transform, "Kredit", () => OpenModal(MenuSubModal.Credits, fromPause: false), out _creditsMenuLabel);
+        SetRect(creditsBtn.GetComponent<RectTransform>(), 58f, y, 310f, 38f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
         y -= rowH;
 
         Button quitBtn = CreateTypographicMenuItem("BtnQuit", _mainMenuRoot.transform, "Keluar", () =>
@@ -668,6 +693,46 @@ public class WarungUISystem : MonoBehaviour
         _savePathNoteText = CreateText("SavePathInfo", _settingsModal.transform, $"File simpanan: {GameSaveManager.SaveFilePath}", 11, FontStyle.Normal, ColTextMuted, TextAnchor.LowerLeft);
         _savePathNoteText.horizontalOverflow = HorizontalWrapMode.Wrap;
         SetRect(_savePathNoteText.rectTransform, 28f, 14f, 504f, 32f, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
+
+        // 4. Credits Modal (Nama & NIM berurutan berdasarkan NIM)
+        _creditsModal = CreateElevatedModal("CreditsModal", _modalBackdrop.transform, 540f, 356f);
+
+        _creditsModalTitleText = CreateText("CreditsTitle", _creditsModal.transform, "Kredit", 24, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft, _displayFont);
+        SetRect(_creditsModalTitleText.rectTransform, 28f, -22f, 320f, 32f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+        _creditsCloseBtn = CreateSecondaryButton("CloseCreditsModal", _creditsModal.transform, "Tutup [ESC]", CloseModal, out _creditsModalCloseLabel);
+        SetRect(_creditsCloseBtn.GetComponent<RectTransform>(), -28f, -20f, 118f, 34f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+
+        (string name, string nim)[] creditMembers =
+        {
+            ("Shalomita Amanda Christy Lasamahu", "00000125861"),
+            ("Dimas Pradhitya", "00000126564"),
+            ("Zahra Ariestya Sennova", "00000126847"),
+            ("Widya Ayu Safitri", "00000127376")
+        };
+
+        for (int i = 0; i < creditMembers.Length; i++)
+        {
+            float rowTop = -72f - i * 58f;
+
+            GameObject hairline = CreateSolidBox($"CreditHairline_{i}", _creditsModal.transform, ColHairline);
+            SetRect(hairline.GetComponent<RectTransform>(), 28f, rowTop, 484f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+            Text idxText = CreateText($"CreditIdx_{i}", _creditsModal.transform, $"0{i + 1}", 13, FontStyle.Bold, ColTextMuted, TextAnchor.MiddleLeft, _monoFont);
+            SetRect(idxText.rectTransform, 28f, rowTop - 16f, 32f, 26f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+            Text memberNameText = CreateText($"CreditName_{i}", _creditsModal.transform, creditMembers[i].name, 15, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
+            SetRect(memberNameText.rectTransform, 64f, rowTop - 16f, 300f, 26f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+            Text memberNimText = CreateText($"CreditNim_{i}", _creditsModal.transform, creditMembers[i].nim, 14, FontStyle.Bold, ColAccentAmber, TextAnchor.MiddleRight, _monoFont);
+            SetRect(memberNimText.rectTransform, -28f, rowTop - 16f, 140f, 26f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+        }
+
+        GameObject creditEndLine = CreateSolidBox("CreditHairlineEnd", _creditsModal.transform, ColHairline);
+        SetRect(creditEndLine.GetComponent<RectTransform>(), 28f, -304f, 484f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+        _creditsFooterText = CreateText("CreditsFooter", _creditsModal.transform, "Warung Sate: Shift Malam", 12, FontStyle.Normal, ColTextMuted, TextAnchor.LowerLeft, _monoFont);
+        SetRect(_creditsFooterText.rectTransform, 28f, 18f, 484f, 22f, new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(0f, 0f));
     }
 
     private void BuildHudRoot(Transform parent)
@@ -987,7 +1052,10 @@ public class WarungUISystem : MonoBehaviour
         Button restartBtn = CreateSecondaryButton("BtnRestartShift", card.transform, "Ulangi Malam Ini", () =>
         {
             if (AnomalyCameraAndSeatSystem.Instance != null)
-                AnomalyCameraAndSeatSystem.Instance.ReplayCurrentLevel();
+            {
+                int lvl = AnomalyCameraAndSeatSystem.Instance.CurrentLevel;
+                PlayLevelTransition(lvl, () => AnomalyCameraAndSeatSystem.Instance.ReplayCurrentLevel());
+            }
         }, out _pauseRestartLabel);
         SetRect(restartBtn.GetComponent<RectTransform>(), 34f, -270f, 312f, 40f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
@@ -1056,6 +1124,7 @@ public class WarungUISystem : MonoBehaviour
     {
         _endingSummaryRoot = CreateFullStretchPanel("EndingSummaryRoot", parent, new Color(0.031f, 0.039f, 0.059f, 0.82f));
         GameObject card = CreateElevatedModal("EndingSummaryCard", _endingSummaryRoot.transform, 580f, 330f);
+        _endingSummaryCard = card;
 
         _endingTagText = CreateText("EndingTag", card.transform, "SHIFT SELESAI", 12, FontStyle.Bold, ColAccentAmber, TextAnchor.MiddleCenter);
         SetRect(_endingTagText.rectTransform, 28f, -24f, 524f, 20f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
@@ -1096,6 +1165,139 @@ public class WarungUISystem : MonoBehaviour
         _endingSummaryRoot.SetActive(false);
     }
 
+    private void BuildLevelTransitionOverlay(Transform parent)
+    {
+        _levelTransitionRoot = CreateFullStretchPanel("LevelTransitionOverlay", parent, new Color(0.024f, 0.031f, 0.047f, 1f));
+        _transitionCanvasGroup = _levelTransitionRoot.AddComponent<CanvasGroup>();
+        _transitionCanvasGroup.alpha = 0f;
+        _transitionCanvasGroup.blocksRaycasts = true;
+
+        // Kartu tengah bergaya CCTV Intertitle
+        _transitionTitleCard = new GameObject("TransitionTitleCard");
+        _transitionTitleCard.transform.SetParent(_levelTransitionRoot.transform, false);
+        RectTransform cardRt = _transitionTitleCard.AddComponent<RectTransform>();
+        SetRect(cardRt, 0f, 0f, 680f, 210f, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+
+        // Indikator REC berkedip di atas judul
+        GameObject recDotObj = CreateSolidBox("TransitionRecDot", _transitionTitleCard.transform, ColAccentAmber);
+        _transitionRecDot = recDotObj.GetComponent<Image>();
+        _transitionRecDot.raycastTarget = false;
+        SetRect(_transitionRecDot.rectTransform, -110f, -22f, 9f, 9f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+
+        _transitionCamTagText = CreateText("TransitionCamTag", _transitionTitleCard.transform, "REC  |  CAM-01 GEROBAK SATE", 12, FontStyle.Bold, ColTextMuted, TextAnchor.MiddleCenter, _monoFont);
+        SetRect(_transitionCamTagText.rectTransform, 10f, -18f, 300f, 18f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+
+        // Garis aksen Signal Crimson di tengah atas judul
+        GameObject accentLine = CreateSolidBox("TransitionAccentRule", _transitionTitleCard.transform, ColAccentAmber);
+        accentLine.GetComponent<Image>().raycastTarget = false;
+        SetRect(accentLine.GetComponent<RectTransform>(), 0f, -50f, 120f, 3f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+
+        _transitionNightTitleText = CreateText("TransitionNightTitle", _transitionTitleCard.transform, "MALAM 1: GEROBAK PERTAMA", 34, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleCenter, _displayFont);
+        SetRect(_transitionNightTitleText.rectTransform, 0f, -66f, 660f, 48f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+
+        _transitionNightSubText = CreateText("TransitionNightSub", _transitionTitleCard.transform, "00:00  |  TARGET: 8 PELANGGAN", 15, FontStyle.Bold, ColAccentAmber, TextAnchor.MiddleCenter, _monoFont);
+        SetRect(_transitionNightSubText.rectTransform, 0f, -124f, 620f, 26f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
+
+        _transitionHintText = CreateText("TransitionHint", _transitionTitleCard.transform, "MEMPERSIAPKAN SHIFT...", 11, FontStyle.Normal, ColTextMuted, TextAnchor.MiddleCenter, _monoFont);
+        SetRect(_transitionHintText.rectTransform, 0f, 12f, 520f, 20f, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f));
+
+        _levelTransitionRoot.SetActive(false);
+    }
+
+    public void PlayLevelTransition(int targetLevel, Action onMidpointSwitch)
+    {
+        if (_transitionCoroutine != null)
+            StopCoroutine(_transitionCoroutine);
+        _transitionCoroutine = StartCoroutine(PlayLevelTransitionRoutine(targetLevel, onMidpointSwitch));
+    }
+
+    private IEnumerator PlayLevelTransitionRoutine(int targetLevel, Action onMidpointSwitch)
+    {
+        AnomalyCameraAndSeatSystem sys = AnomalyCameraAndSeatSystem.Instance;
+        if (sys != null)
+            sys.SetTransitioning(true);
+
+        WarungLevelConfig cfg = GameSaveManager.GetLevelConfig(Mathf.Max(1, targetLevel));
+        if (_transitionNightTitleText != null)
+            _transitionNightTitleText.text = cfg.shiftTitle.ToUpperInvariant();
+        if (_transitionNightSubText != null)
+            _transitionNightSubText.text = GameLocalization.L(
+                $"00:00  |  TARGET: {cfg.targetPortions} PELANGGAN",
+                $"00:00  |  TARGET: {cfg.targetPortions} CUSTOMERS");
+        if (_transitionHintText != null)
+            _transitionHintText.text = GameLocalization.L(
+                "MEMPERSIAPKAN SHIFT...  [SPACE / KLIK UNTUK LEWATI]",
+                "PREPARING SHIFT...  [SPACE / CLICK TO SKIP]");
+
+        _levelTransitionRoot.SetActive(true);
+        _transitionCanvasGroup.alpha = 0f;
+        if (_transitionTitleCard != null)
+            _transitionTitleCard.SetActive(false);
+
+        // 1. Fade-in menuju layar gelap CCTV
+        float fadeInDur = 0.36f;
+        float t = 0f;
+        while (t < fadeInDur)
+        {
+            t += Time.unscaledDeltaTime;
+            _transitionCanvasGroup.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / fadeInDur));
+            yield return null;
+        }
+        _transitionCanvasGroup.alpha = 1f;
+
+        // 2. Di titik gelap, lakukan pergantian level / reset shift
+        onMidpointSwitch?.Invoke();
+
+        // 3. Tampilkan kartu judul malam dengan animasi iTween
+        if (_transitionTitleCard != null)
+        {
+            _transitionTitleCard.SetActive(true);
+            _transitionTitleCard.transform.localScale = Vector3.one;
+            iTween.ScaleFrom(_transitionTitleCard, iTween.Hash(
+                "scale", new Vector3(0.84f, 0.84f, 1f),
+                "time", 0.45f,
+                "easetype", iTween.EaseType.easeOutBack,
+                "ignoretimescale", true
+            ));
+        }
+
+        // 4. Tahan sebentar agar judul malam terbaca jelas (bisa di-skip setelah 0.55s)
+        float holdDur = 1.95f;
+        float holdElapsed = 0f;
+        while (holdElapsed < holdDur)
+        {
+            holdElapsed += Time.unscaledDeltaTime;
+            if (_transitionRecDot != null)
+            {
+                float pulse = Mathf.PingPong(Time.unscaledTime * 2.2f, 1f);
+                Color dc = ColAccentAmber;
+                dc.a = Mathf.Lerp(0.25f, 1f, pulse);
+                _transitionRecDot.color = dc;
+            }
+            if (holdElapsed > 0.55f && (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0)))
+                break;
+            yield return null;
+        }
+
+        // 5. Fade-out masuk ke gameplay malam baru
+        float fadeOutDur = 0.44f;
+        t = 0f;
+        while (t < fadeOutDur)
+        {
+            t += Time.unscaledDeltaTime;
+            _transitionCanvasGroup.alpha = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / fadeOutDur));
+            yield return null;
+        }
+
+        _transitionCanvasGroup.alpha = 0f;
+        _levelTransitionRoot.SetActive(false);
+
+        if (sys != null)
+            sys.SetTransitioning(false);
+
+        _transitionCoroutine = null;
+    }
+
     private void Update()
     {
         AnomalyCameraAndSeatSystem sys = AnomalyCameraAndSeatSystem.Instance;
@@ -1117,7 +1319,19 @@ public class WarungUISystem : MonoBehaviour
         _pauseRoot.SetActive(!isMainMenu && isPaused && _activeModal == MenuSubModal.None);
         _cutsceneRoot.SetActive(isCutscene);
         _endingSummaryRoot.SetActive(isEndingSummary);
-        _hudRoot.SetActive(!isMainMenu && !isCutscene && !isEndingSummary);
+        _hudRoot.SetActive(!isMainMenu && !isCutscene && !isEndingSummary && !sys.IsTransitioning);
+
+        if (isEndingSummary && !_wasEndingSummary && _endingSummaryCard != null)
+        {
+            _endingSummaryCard.transform.localScale = Vector3.one;
+            iTween.ScaleFrom(_endingSummaryCard, iTween.Hash(
+                "scale", new Vector3(0.86f, 0.86f, 1f),
+                "time", 0.42f,
+                "easetype", iTween.EaseType.easeOutBack,
+                "ignoretimescale", true
+            ));
+        }
+        _wasEndingSummary = isEndingSummary;
 
         if (isMainMenu && _menuRecDot != null)
         {
@@ -1724,9 +1938,9 @@ public class WarungUISystem : MonoBehaviour
         }
 
         if (sys.CurrentEndingType == WarungEndingType.Bad)
-            sys.ReplayCurrentLevel();
+            PlayLevelTransition(sys.CurrentLevel, () => sys.ReplayCurrentLevel());
         else
-            sys.AdvanceToNextLevel();
+            PlayLevelTransition(sys.CurrentLevel + 1, () => sys.AdvanceToNextLevel());
     }
 
     private void OnEndingSecondaryClicked()
@@ -1746,6 +1960,7 @@ public class WarungUISystem : MonoBehaviour
         _saveSlotsModal.SetActive(modal == MenuSubModal.SaveSlots);
         _archiveModal.SetActive(modal == MenuSubModal.EndingsArchive);
         _settingsModal.SetActive(modal == MenuSubModal.Settings);
+        _creditsModal.SetActive(modal == MenuSubModal.Credits);
 
         if (modal == MenuSubModal.SaveSlots)
         {
@@ -1764,6 +1979,11 @@ public class WarungUISystem : MonoBehaviour
             RefreshSettingsModal();
             if (EventSystem.current != null && _setCloseBtn != null)
                 EventSystem.current.SetSelectedGameObject(_setCloseBtn.gameObject);
+        }
+        else if (modal == MenuSubModal.Credits)
+        {
+            if (EventSystem.current != null && _creditsCloseBtn != null)
+                EventSystem.current.SetSelectedGameObject(_creditsCloseBtn.gameObject);
         }
     }
 
@@ -1875,9 +2095,9 @@ public class WarungUISystem : MonoBehaviour
             WarungSaveSlotData slot = GameSaveManager.GetSlot(slotIdx);
             CloseModal();
             if (slot.hasData)
-                sys.ContinueFromSaveSlot(slotIdx);
+                PlayLevelTransition(slot.currentLevel, () => sys.ContinueFromSaveSlot(slotIdx));
             else
-                sys.StartNewShiftFromMenu(slotIdx);
+                PlayLevelTransition(1, () => sys.StartNewShiftFromMenu(slotIdx));
         }
     }
 
@@ -2049,6 +2269,8 @@ public class WarungUISystem : MonoBehaviour
             _archiveMenuLabel.text = GameLocalization.L("Arsip 3 Ending", "Endings Archive");
         if (_settingsMenuLabel != null)
             _settingsMenuLabel.text = GameLocalization.L("Pengaturan", "Settings");
+        if (_creditsMenuLabel != null)
+            _creditsMenuLabel.text = GameLocalization.L("Kredit", "Credits");
         if (_quitMenuLabel != null)
             _quitMenuLabel.text = GameLocalization.L("Keluar", "Quit");
         if (_menuFooterText != null)
@@ -2103,6 +2325,14 @@ public class WarungUISystem : MonoBehaviour
             _langLabelText.text = GameLocalization.L("Bahasa", "Language");
         if (_savePathNoteText != null)
             _savePathNoteText.text = GameLocalization.L($"File simpanan: {GameSaveManager.SaveFilePath}", $"Save file: {GameSaveManager.SaveFilePath}");
+        if (_creditsModalTitleText != null)
+            _creditsModalTitleText.text = GameLocalization.L("Kredit", "Credits");
+        if (_creditsModalCloseLabel != null)
+            _creditsModalCloseLabel.text = GameLocalization.L("Tutup [ESC]", "Close [ESC]");
+        if (_creditsFooterText != null)
+            _creditsFooterText.text = GameLocalization.L(
+                "Warung Sate: Shift Malam  //  Tim Pengembang",
+                "Warung Sate: Night Shift  //  Development Team");
 
         if (_pauseTitleText != null)
             _pauseTitleText.text = GameLocalization.L("Jeda Shift", "Shift Paused");

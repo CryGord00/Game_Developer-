@@ -101,6 +101,7 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             if (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
                 AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+                AnomalyCameraAndSeatSystem.Instance.IsTransitioning ||
                 AnomalyCameraAndSeatSystem.Instance.IsEndingActive)
             {
                 uiBlocked = true;

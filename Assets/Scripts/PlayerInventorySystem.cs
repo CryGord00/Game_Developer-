@@ -60,6 +60,7 @@ public class PlayerInventorySystem : MonoBehaviour
         if (AnomalyCameraAndSeatSystem.Instance != null &&
             (AnomalyCameraAndSeatSystem.Instance.IsMainMenuOpen ||
              AnomalyCameraAndSeatSystem.Instance.IsPaused ||
+             AnomalyCameraAndSeatSystem.Instance.IsTransitioning ||
              AnomalyCameraAndSeatSystem.Instance.IsEndingActive))
         {
             return;
