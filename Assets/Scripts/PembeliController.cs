@@ -113,6 +113,15 @@ public class PembeliController : MonoBehaviour
     private bool _willSitToEatAfterOrder;
 
     private Vector3 _exitTargetPos;
+    private readonly List<Vector3> _exitWaypoints = new List<Vector3>();
+    private int _exitWaypointIndex;
+    private Vector3 _walkAwayLastProgressPos;
+    private float _walkAwayStuckTimer;
+    private float _walkAwayBypassAvoidanceTimer;
+    private Vector3 _gerobakLastProgressPos;
+    private float _gerobakStuckTimer;
+    private float _gerobakBypassAvoidanceTimer;
+    private float _actualWorldSpeedXZ;
     private bool _isFleeingAnomaly;
     private bool _isDisguisedAsHuman;
     private bool _canDisguiseAsHuman;
@@ -422,6 +431,14 @@ public class PembeliController : MonoBehaviour
         _stateTimer = 0f;
         _seatedWaitTimer = 0f;
 
+        _walkAwayLastProgressPos = spawnPos;
+        _walkAwayStuckTimer = 0f;
+        _walkAwayBypassAvoidanceTimer = 0f;
+        _gerobakLastProgressPos = spawnPos;
+        _gerobakStuckTimer = 0f;
+        _gerobakBypassAvoidanceTimer = 0f;
+        _actualWorldSpeedXZ = 0f;
+
         CalculatePathToGerobak();
         _state = BuyerState.WalkingToGerobak;
 
@@ -429,8 +446,8 @@ public class PembeliController : MonoBehaviour
         {
             ShowSharedBanner(
                 GameLocalization.L(
-                    $"Pembeli {DisplayBuyerNumber} datang menuju gerobak sate.",
-                    $"Customer {DisplayBuyerNumber} is approaching the satay stall."),
+                    "Pelanggan datang menuju gerobak sate.",
+                    "A customer is approaching the satay stall."),
                 new Color(0.18f, 0.55f, 0.85f, 0.92f),
                 2.0f
             );
@@ -758,20 +775,19 @@ public class PembeliController : MonoBehaviour
             return;
 
         string lower = t.name.ToLowerInvariant();
-        bool isChairOrTableGroup = lower == "scene (1)" || lower == "scene (2)" || lower == "scene (4)" ||
-                                   lower.Contains("meja plastik") || lower.Contains("kursi plastik");
-
-        if (isChairOrTableGroup)
+        // Hanya daftarkan meja/kursi satuan sebagai obstacle, JANGAN masukkan rangka/atap tenda besar ("scene (1/2/4)")
+        // agar pengunjung & anomali yang pergi lewat jalan tidak tertahan di depan tenda.
+        bool isIndividualFurniture = lower.Contains("meja") || lower.Contains("kursi");
+        if (isIndividualFurniture)
         {
-            MeshRenderer[] childRenderers = t.GetComponentsInChildren<MeshRenderer>(true);
-            foreach (MeshRenderer mr in childRenderers)
+            MeshRenderer mr = t.GetComponent<MeshRenderer>();
+            if (mr != null && mr.enabled &&
+                mr.bounds.size.sqrMagnitude > 1f &&
+                mr.bounds.size.x < 210f &&
+                mr.bounds.size.z < 210f)
             {
-                if (mr != null && mr.enabled && mr.bounds.size.sqrMagnitude > 1f)
-                {
-                    _obstacleBounds.Add(mr.bounds);
-                }
+                _obstacleBounds.Add(mr.bounds);
             }
-            return;
         }
 
         for (int i = 0; i < t.childCount; i++)
@@ -1104,6 +1120,7 @@ public class PembeliController : MonoBehaviour
             }
         }
 
+        Vector3 posBeforeUpdate = transform.position;
         switch (_state)
         {
             case BuyerState.WaitingToArrive:
@@ -1144,6 +1161,13 @@ public class PembeliController : MonoBehaviour
                 break;
         }
 
+        float movedThisFrameXZ = Vector2.Distance(
+            new Vector2(transform.position.x, transform.position.z),
+            new Vector2(posBeforeUpdate.x, posBeforeUpdate.z)
+        );
+        float instantSpeed = dt > 0.0001f ? (movedThisFrameXZ / dt) : 0f;
+        _actualWorldSpeedXZ = Mathf.Lerp(_actualWorldSpeedXZ, instantSpeed, 1f - Mathf.Exp(-14f * Mathf.Max(0.0001f, dt)));
+
         UpdateFootstepSound();
     }
 
@@ -1166,6 +1190,9 @@ public class PembeliController : MonoBehaviour
 
         if (_waypoints.Count == 0)
         {
+            _gerobakLastProgressPos = transform.position;
+            _gerobakStuckTimer = 0f;
+            _gerobakBypassAvoidanceTimer = 0f;
             CalculatePathToGerobak();
             if (_waypoints.Count == 0)
                 return;
@@ -1179,9 +1206,9 @@ public class PembeliController : MonoBehaviour
         float distToWp = toWp.magnitude;
 
         bool isFinalWaypoint = _currentWaypointIndex >= _waypoints.Count - 1;
-        float arrivalThreshold = isFinalWaypoint ? 9f : 42f;
+        float arrivalThreshold = isFinalWaypoint ? 18f : 44f;
 
-        if (distToWp <= arrivalThreshold)
+        if (distToWp <= arrivalThreshold || (isFinalWaypoint && _stateTimer > 14f))
         {
             if (!isFinalWaypoint)
             {
@@ -1202,8 +1229,8 @@ public class PembeliController : MonoBehaviour
                 if (!isAnomaly || _isDisguisedAsHuman)
                 {
                     TriggerOrderScreenEffect(
-                        $"Pesanan Baru: Pembeli {DisplayBuyerNumber}",
-                        $"Pesan Sate {orderedSkewerCount} Tusuk [Tekan F]",
+                        GameLocalization.L("Pesanan Baru: Pelanggan", "New Order: Customer"),
+                        GameLocalization.L($"Pesan Sate {orderedSkewerCount} Tusuk [Tekan F]", $"Order {orderedSkewerCount} Satay Skewers [Press F]"),
                         new Color(0.88f, 0.48f, 0.16f, 1f)
                     );
                 }
@@ -1211,7 +1238,27 @@ public class PembeliController : MonoBehaviour
             return;
         }
 
-        MoveCharacterAlongDirection(toWp, distToWp, isFinalWaypoint, speedBoost: isAnomaly ? 0.92f : 1.0f, dt);
+        if (_gerobakBypassAvoidanceTimer > 0f)
+            _gerobakBypassAvoidanceTimer -= dt;
+
+        // Anti-stuck: jika gerakan nyata tertahan rintangan > 0.45 dtk, lewati repulsion sementara agar tidak jalan di tempat
+        _gerobakStuckTimer += dt;
+        if (_gerobakStuckTimer >= 0.45f)
+        {
+            float movedXZ = Vector2.Distance(
+                new Vector2(currentPos.x, currentPos.z),
+                new Vector2(_gerobakLastProgressPos.x, _gerobakLastProgressPos.z)
+            );
+            _gerobakLastProgressPos = currentPos;
+            _gerobakStuckTimer = 0f;
+            if (movedXZ < 10f)
+            {
+                _gerobakBypassAvoidanceTimer = 1.5f;
+            }
+        }
+
+        bool useAvoidance = _gerobakBypassAvoidanceTimer <= 0f;
+        MoveCharacterAlongDirection(toWp, distToWp, isFinalWaypoint, speedBoost: isAnomaly ? 0.92f : 1.0f, dt, avoidChairs: useAvoidance);
     }
 
     private void UpdateQueuedNearGerobak(float dt)
@@ -1242,7 +1289,7 @@ public class PembeliController : MonoBehaviour
                 _state = BuyerState.GreetingAndOrdering;
                 _stateTimer = 0f;
                 TriggerOrderScreenEffect(
-                    $"PESANAN BARU — PEMBELI {buyerNumber}",
+                    GameLocalization.L("PESANAN BARU - PELANGGAN", "NEW ORDER - CUSTOMER"),
                     $"\"Bang, beli satenya {orderedSkewerCount} tusuk ya!\"  [Tekan F]",
                     new Color(1f, 0.72f, 0.16f, 1f)
                 );
@@ -1361,7 +1408,7 @@ public class PembeliController : MonoBehaviour
         toChair.y = 0f;
         float dist = toChair.magnitude;
 
-        if (dist <= 16f)
+        if (dist <= 18f || _stateTimer > 6.5f)
         {
             _currentWalkSpeed = 0f;
             _preSitGroundPos = currentPos;
@@ -1398,19 +1445,67 @@ public class PembeliController : MonoBehaviour
     private void UpdateWalkingAway(float dt)
     {
         Vector3 currentPos = transform.position;
-        Vector3 toExit = _exitTargetPos - currentPos;
-        toExit.y = 0f;
-        float dist = toExit.magnitude;
+        Vector3 areaOrigin = AnomalyCameraAndSeatSystem.Instance != null
+            ? AnomalyCameraAndSeatSystem.Instance.CartWindowCenterWorld
+            : new Vector3(-2132.94f, currentPos.y, -1022.92f);
 
-        if (dist <= 22f || _stateTimer > 12f)
+        float distFromAreaXZ = Vector2.Distance(
+            new Vector2(currentPos.x, currentPos.z),
+            new Vector2(areaOrigin.x, areaOrigin.z)
+        );
+
+        // Begitu sudah melewati batas luar area warung & tenda, langsung hilangkan agar tidak berlama-lama di tepi jalan
+        bool outsideWarungArea = distFromAreaXZ >= 560f || currentPos.x <= areaOrigin.x - 540f;
+        if (outsideWarungArea || _stateTimer > 12f)
         {
-            // Sudah meninggalkan area gerobak -> masuk pool untuk datang lagi secara random beberapa detik kemudian
             PutInWaitingPool(cooldownSeconds: Random.Range(2.5f, 5.5f));
             return;
         }
 
+        Vector3 activeTarget = _exitWaypoints.Count > 0
+            ? _exitWaypoints[Mathf.Clamp(_exitWaypointIndex, 0, _exitWaypoints.Count - 1)]
+            : _exitTargetPos;
+
+        Vector3 toTarget = activeTarget - currentPos;
+        toTarget.y = 0f;
+        float dist = toTarget.magnitude;
+
+        bool isFinalExit = _exitWaypoints.Count == 0 || _exitWaypointIndex >= _exitWaypoints.Count - 1;
+        float reachRadius = isFinalExit ? 26f : 42f;
+        if (dist <= reachRadius)
+        {
+            if (!isFinalExit)
+            {
+                _exitWaypointIndex++;
+                return;
+            }
+
+            PutInWaitingPool(cooldownSeconds: Random.Range(2.5f, 5.5f));
+            return;
+        }
+
+        if (_walkAwayBypassAvoidanceTimer > 0f)
+            _walkAwayBypassAvoidanceTimer -= dt;
+
+        // Anti-stuck: jika terhambat sudut rintangan > 0.45 detik, lewati repulsion sementara agar tidak pernah diam di depan tenda
+        _walkAwayStuckTimer += dt;
+        if (_walkAwayStuckTimer >= 0.45f)
+        {
+            float movedXZ = Vector2.Distance(
+                new Vector2(currentPos.x, currentPos.z),
+                new Vector2(_walkAwayLastProgressPos.x, _walkAwayLastProgressPos.z)
+            );
+            _walkAwayLastProgressPos = currentPos;
+            _walkAwayStuckTimer = 0f;
+            if (movedXZ < 10f)
+            {
+                _walkAwayBypassAvoidanceTimer = 1.6f;
+            }
+        }
+
         float speedBoost = _isFleeingAnomaly ? 1.55f : 1.05f;
-        MoveCharacterAlongDirection(toExit, dist, isFinalDestination: false, speedBoost: speedBoost, dt);
+        bool useAvoidance = _walkAwayBypassAvoidanceTimer <= 0f;
+        MoveCharacterAlongDirection(toTarget, dist, isFinalDestination: false, speedBoost: speedBoost, dt, avoidChairs: useAvoidance);
     }
 
     private void MoveCharacterAlongDirection(
@@ -1425,12 +1520,23 @@ public class PembeliController : MonoBehaviour
         Vector3 desiredDir = distToTarget > 0.001f ? (toTargetXZ / distToTarget) : transform.forward;
 
         Vector3 steerDir = desiredDir;
-        if (avoidChairs)
+        if (avoidChairs && distToTarget > 32f)
         {
             Vector3 avoidance = ComputeObstacleAvoidance(currentPos, desiredDir);
-            steerDir = desiredDir + avoidance * 1.35f;
+            steerDir = desiredDir + avoidance * 0.95f;
             steerDir.y = 0f;
-            steerDir = steerDir.sqrMagnitude > 0.001f ? steerDir.normalized : desiredDir;
+            if (steerDir.sqrMagnitude < 0.001f || Vector3.Dot(steerDir.normalized, desiredDir) < 0.2f)
+            {
+                // Jangan pernah membalik arah mundur (penyebab osilasi jalan di tempat); geser menyamping searah tujuan
+                Vector3 tangent = Vector3.Cross(Vector3.up, desiredDir);
+                if (Vector3.Dot(tangent, avoidance) < 0f)
+                    tangent = -tangent;
+                steerDir = (desiredDir * 0.45f + tangent * 0.89f).normalized;
+            }
+            else
+            {
+                steerDir.Normalize();
+            }
         }
 
         float baseWalkSpeed = Mathf.Max(4.5f, _characterHeight * walkSpeedMultiplier * speedBoost);
@@ -1485,7 +1591,7 @@ public class PembeliController : MonoBehaviour
             }
         }
 
-        return totalRepulsion;
+        return Vector3.ClampMagnitude(totalRepulsion, 0.85f);
     }
 
     public void AcceptOrder()
@@ -1497,7 +1603,7 @@ public class PembeliController : MonoBehaviour
         _stateTimer = 0f;
 
         TriggerOrderScreenEffect(
-            GameLocalization.L($"Order Diterima: Pembeli {DisplayBuyerNumber}", $"Order Accepted: Customer {DisplayBuyerNumber}"),
+            GameLocalization.L("Order Diterima: Pelanggan", "Order Accepted: Customer"),
             GameLocalization.L($"Siapkan {orderedSkewerCount} Tusuk Sate [F] lalu serahkan [F]", $"Prepare {orderedSkewerCount} Satay Skewers [F] and serve [F]"),
             new Color(0.88f, 0.48f, 0.16f, 1f)
         );
@@ -1521,7 +1627,7 @@ public class PembeliController : MonoBehaviour
                 ? GameLocalization.L($"Sate lengkap ({readyCount}/{orderedSkewerCount}), tekan [F] untuk menyerahkan", $"Order ready ({readyCount}/{orderedSkewerCount}), press [F] to serve")
                 : GameLocalization.L($"Sate terambil ({readyCount}/{orderedSkewerCount}), ambil sisanya dengan [F]", $"Picked up ({readyCount}/{orderedSkewerCount}), take more with [F]");
             ShowSharedBanner(
-                GameLocalization.L($"{prepText} (Pembeli {DisplayBuyerNumber})", $"{prepText} (Customer {DisplayBuyerNumber})"),
+                GameLocalization.L($"{prepText} (Pelanggan)", $"{prepText} (Customer)"),
                 new Color(0.16f, 0.68f, 0.30f, 0.94f),
                 2.5f
             );
@@ -1605,7 +1711,7 @@ public class PembeliController : MonoBehaviour
 
         TriggerOrderScreenEffect(
             GameLocalization.L($"Order Selesai (+Rp {pricePerPortion:N0})", $"Order Complete (+Rp {pricePerPortion:N0})"),
-            GameLocalization.L($"Pembeli {DisplayBuyerNumber} menerima sate ({nextActionLabel})", $"Customer {DisplayBuyerNumber} received satay ({nextActionLabel})"),
+            GameLocalization.L($"Pelanggan menerima sate ({nextActionLabel})", $"Customer received satay ({nextActionLabel})"),
             new Color(0.24f, 0.62f, 0.39f, 1f)
         );
     }
@@ -1627,16 +1733,34 @@ public class PembeliController : MonoBehaviour
             AnomalyCameraAndSeatSystem.Instance.ReleaseChair(this);
         }
 
-        Vector3 baseSpawn = _hasSavedInitialTransform ? _initialPosition : new Vector3(-2620f, transform.position.y, -1050f);
-        if (baseSpawn.x > -2500f)
-            baseSpawn.x = -2650f;
+        Vector3 cartCenter = AnomalyCameraAndSeatSystem.Instance != null
+            ? AnomalyCameraAndSeatSystem.Instance.CartWindowCenterWorld
+            : new Vector3(-2132.94f, transform.position.y, -1022.92f);
+
+        _exitWaypoints.Clear();
+        _exitWaypointIndex = 0;
+
+        float safeRoadZ = -975f;
+        // Jika berada dekat area tenda/gerobak (z < -1005), belok dulu ke jalur jalan terbuka agar tidak menembus tenda (-2496, -1129)
+        if (transform.position.z < -1005f && transform.position.x > cartCenter.x - 420f)
+        {
+            float wpX = Mathf.Min(transform.position.x - 110f, cartCenter.x - 210f);
+            Vector3 roadWp = new Vector3(wpX, transform.position.y, safeRoadZ);
+            roadWp.y = SampleGroundY(roadWp, transform.position.y + _feetOffsetFromRoot) - _feetOffsetFromRoot;
+            _exitWaypoints.Add(roadWp);
+        }
 
         _exitTargetPos = new Vector3(
-            baseSpawn.x - Random.Range(120f, 320f),
+            cartCenter.x - Random.Range(560f, 650f),
             transform.position.y,
-            baseSpawn.z + Random.Range(-70f, 70f)
+            safeRoadZ + Random.Range(-28f, 28f)
         );
-        _exitTargetPos.y = SampleGroundY(_exitTargetPos, transform.position.y + _feetOffsetFromRoot);
+        _exitTargetPos.y = SampleGroundY(_exitTargetPos, transform.position.y + _feetOffsetFromRoot) - _feetOffsetFromRoot;
+        _exitWaypoints.Add(_exitTargetPos);
+
+        _walkAwayLastProgressPos = transform.position;
+        _walkAwayStuckTimer = 0f;
+        _walkAwayBypassAvoidanceTimer = 0f;
 
         _state = BuyerState.WalkingAway;
         _stateTimer = 0f;
@@ -1726,7 +1850,9 @@ public class PembeliController : MonoBehaviour
                               _state == BuyerState.WalkingToChairToEat ||
                               _state == BuyerState.WalkingAway;
 
-        bool shouldPlay = isWalkingState && _currentWalkSpeed > _characterHeight * 0.15f;
+        bool shouldPlay = isWalkingState &&
+                          _currentWalkSpeed > _characterHeight * 0.15f &&
+                          _actualWorldSpeedXZ > _characterHeight * 0.12f;
         if (shouldPlay && !_footstepAudio.isPlaying)
         {
             _footstepAudio.Play();
@@ -1748,10 +1874,12 @@ public class PembeliController : MonoBehaviour
         bool isWalkingState = (_state == BuyerState.WalkingToGerobak ||
                                _state == BuyerState.WalkingToChairToEat ||
                                _state == BuyerState.WalkingAway) &&
-                              _currentWalkSpeed > _characterHeight * 0.05f;
+                              _currentWalkSpeed > _characterHeight * 0.05f &&
+                              _actualWorldSpeedXZ > _characterHeight * 0.08f;
 
+        float effectiveAnimSpeed = Mathf.Min(_currentWalkSpeed, _actualWorldSpeedXZ * 1.2f);
         float targetWalkWeight = isWalkingState
-            ? Mathf.Clamp01(_currentWalkSpeed / Mathf.Max(1f, _characterHeight * walkSpeedMultiplier * 0.75f))
+            ? Mathf.Clamp01(effectiveAnimSpeed / Mathf.Max(1f, _characterHeight * walkSpeedMultiplier * 0.75f))
             : 0f;
         _walkWeight = Mathf.SmoothDamp(_walkWeight, targetWalkWeight, ref _walkWeightVelocity, 0.12f);
 
@@ -1761,7 +1889,7 @@ public class PembeliController : MonoBehaviour
 
         float legLengthWorld = Mathf.Max(0.8f, _characterHeight * 0.52f);
         float strideLengthWorld = legLengthWorld * 1.48f;
-        float cycleFrequency = (_currentWalkSpeed / strideLengthWorld) * Mathf.PI * 2f;
+        float cycleFrequency = (effectiveAnimSpeed / strideLengthWorld) * Mathf.PI * 2f;
         _walkPhase += cycleFrequency * dt;
         if (_walkPhase > Mathf.PI * 200f)
             _walkPhase -= Mathf.PI * 200f;
@@ -2292,7 +2420,7 @@ public class PembeliController : MonoBehaviour
             return true;
         }
 
-        string pName = GameLocalization.L($"Pembeli {DisplayBuyerNumber}", $"Customer {DisplayBuyerNumber}");
+        string pName = GameLocalization.L("Pelanggan", "Customer");
         switch (_state)
         {
             case BuyerState.GreetingAndOrdering:
@@ -2408,8 +2536,8 @@ public class PembeliController : MonoBehaviour
         subStyle.normal.textColor = new Color(0.82f, 0.90f, 1f, 0.95f);
 
         string activeCustomerLabel = front != null && !front.isAnomaly
-            ? $"Antrean Aktif: Pembeli {front.buyerNumber} ({front.GetShortStateLabel()})"
-            : "Antrean Pembeli 1, 2, 3 & Anomali: Aktif (Random)";
+            ? $"Antrean Aktif: Pelanggan ({front.GetShortStateLabel()})"
+            : "Antrean Pelanggan: Aktif";
 
         GUI.Label(new Rect(statusPanel.x + 14f, statusPanel.y + 8f, statusPanel.width - 20f, 22f), activeCustomerLabel, headerStyle);
         GUI.Label(
@@ -2565,7 +2693,7 @@ public class PembeliController : MonoBehaviour
         }
         else
         {
-            string pName = $"PEMBELI {buyerNumber}";
+            string pName = "PELANGGAN";
             switch (_state)
             {
                 case BuyerState.WalkingToGerobak:
@@ -2681,14 +2809,14 @@ public class PembeliController : MonoBehaviour
         string actionPrompt;
         if (_state == BuyerState.GreetingAndOrdering)
         {
-            actionPrompt = $"[Tekan F] Terima Pesanan Pembeli {buyerNumber} ({orderedSkewerCount} Tusuk Sate)";
+            actionPrompt = $"[Tekan F] Terima Pesanan Pelanggan ({orderedSkewerCount} Tusuk Sate)";
         }
         else
         {
             int taken = _sateController != null ? _sateController.TakenSateCount : 0;
             actionPrompt = taken >= orderedSkewerCount
-                ? $"[Tekan F] Serahkan {taken} Tusuk Sate ke Pembeli {buyerNumber}"
-                : $"[Tekan G di Panggangan] Ambil Sate ({taken}/{orderedSkewerCount}) → lalu [F] Serahkan";
+                ? $"[Tekan F] Serahkan {taken} Tusuk Sate ke Pelanggan"
+                : $"[Tekan G di Panggangan] Ambil Sate ({taken}/{orderedSkewerCount}) -> lalu [F] Serahkan";
         }
 
         GUI.Label(promptRect, actionPrompt, promptStyle);

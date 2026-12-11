@@ -54,8 +54,11 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private float _nextDispatchTimer = 3.8f;
     private float _nextAnomalyDispatchTime;
     private int _buyersDispatchedSinceLastAnomaly;
-    private int _lastDispatchedBuyerIndex = 1;
-    private int _lastDispatchedAnomalyIndex = 1;
+    private int _lastDispatchedBuyerIndex = -1;
+    private int _lastDispatchedAnomalyIndex = -1;
+    private readonly List<PembeliController> _shuffledHumanDeck = new List<PembeliController>();
+    private readonly List<PembeliController> _shuffledDisguisedDeck = new List<PembeliController>();
+    private readonly List<PembeliController> _shuffledOvertDeck = new List<PembeliController>();
 
     public const int NightsPerEndingRun = 3;
 
@@ -76,6 +79,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
     // Nyawa Penjual (3 Hati di Kiri Atas) & Status Ending (Win / Game Over)
     private int _currentHealth = 3;
+    private float _shiftElapsedSeconds;
+    private float _shiftDurationSeconds = 135f;
+    private bool _isClosingTimeReached;
     private float _anomalyUnseatedDangerTimer;
     private float _damageFlashAlpha;
     private float _heartShakeTimer;
@@ -176,6 +182,21 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     public Vector3 CartWindowCenterWorld => _cartWindowCenterXZ;
     public Vector3 CartFrontDirection => _cartFrontDir;
     public int TargetPortionsToWin => Mathf.Max(1, targetPortionsToWin);
+    public float ShiftElapsedSeconds => _shiftElapsedSeconds;
+    public float ShiftDurationSeconds => Mathf.Max(30f, _shiftDurationSeconds);
+    public float ShiftProgressNormalized => Mathf.Clamp01(_shiftElapsedSeconds / ShiftDurationSeconds);
+    public bool IsTargetPortionsComplete => PembeliController.TotalPortionsSold >= TargetPortionsToWin;
+    public bool IsClosingTimeReached => _isClosingTimeReached;
+    public string FormattedShiftClock
+    {
+        get
+        {
+            int totalMinutes = Mathf.Clamp(Mathf.FloorToInt(ShiftProgressNormalized * 180f), 0, 180);
+            int hour = totalMinutes / 60;
+            int minute = totalMinutes % 60;
+            return $"{hour:00}:{minute:00}";
+        }
+    }
     public int ShiftScorePoints => Mathf.Max(0, (PembeliController.TotalPortionsSold * pointsPerPortionSold) + (_anomaliesDetectedCount * pointsPerAnomalyPurged) - (_falseAccusationsCount * 75));
     public int TotalScorePoints => _carriedScoreBeforeShift + ShiftScorePoints;
     public int TotalMoneyWithCarry => _carriedMoneyBeforeShift + PembeliController.TotalMoneyEarned;
@@ -323,9 +344,17 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     {
         TriggerScorePunchScaleTween();
 
-        if (!_isGameOver && !_isGameWon && PembeliController.TotalPortionsSold >= Mathf.Max(1, targetPortionsToWin))
+        if (_isGameOver || _isGameWon)
+            return;
+
+        if (IsTargetPortionsComplete)
         {
-            TriggerGameWin();
+            // Sebelum jam 03:00 -> langsung selesai saat target porsi malam tercapai.
+            // Sesudah jam 03:00 -> pastikan seluruh pelanggan manusia yang tersisa di gerobak sudah diberi sate.
+            if (!_isClosingTimeReached || CountUnservedHumansAtGerobak() == 0)
+            {
+                TriggerGameWin();
+            }
         }
     }
 
@@ -667,19 +696,76 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             if (a2 != null) _overtAnomalies.Add(a2);
         }
 
-        // Buat 2 clone manusia yang berfungsi sebagai Anomali Menyamar (alias 4 & 5 agar tidak bentrok nomor antrean)
-        PembeliController d1 = SpawnRuntimeCloneVisitor(buyerTemplate, "DisguisedAnomali1", 93, isAnomaly: true, new Vector3(-2880f, 221f, -1030f));
-        if (d1 != null)
+        // Buat clone Anomali Menyamar dari SETIAP model manusia berbeda (Pembeli 1, 2, 3)
+        // agar penyamaran anomali memakai wujud karakter yang acak dan tidak monoton 1 orang saja.
+        List<PembeliController> humanTemplates = new List<PembeliController>();
+        for (int i = 0; i < _allVisitors.Count; i++)
         {
-            d1.ConfigureDisguisedAnomalyCapability(4);
-            _disguisedAnomalies.Add(d1);
+            PembeliController v = _allVisitors[i];
+            if (v != null && !v.IsAnomaly)
+                humanTemplates.Add(v);
         }
-        PembeliController d2 = SpawnRuntimeCloneVisitor(buyerTemplate, "DisguisedAnomali2", 94, isAnomaly: true, new Vector3(-2920f, 221f, -1075f));
-        if (d2 != null)
+
+        if (humanTemplates.Count == 0)
+            humanTemplates.Add(buyerTemplate);
+
+        for (int i = 0; i < humanTemplates.Count; i++)
         {
-            d2.ConfigureDisguisedAnomalyCapability(5);
-            _disguisedAnomalies.Add(d2);
+            PembeliController src = humanTemplates[i];
+            if (src == null) continue;
+            Vector3 disguisedSpawn = new Vector3(-2860f - i * 45f, 221f, -1025f - (i % 2) * 45f);
+            PembeliController disguisedClone = SpawnRuntimeCloneVisitor(src, $"DisguisedAnomali{i + 1}", 93 + i, isAnomaly: true, disguisedSpawn);
+            if (disguisedClone != null)
+            {
+                disguisedClone.ConfigureDisguisedAnomalyCapability(Mathf.Clamp(src.BuyerNumber, 1, 5));
+                _disguisedAnomalies.Add(disguisedClone);
+            }
         }
+    }
+
+    private static void ShuffleVisitorList(List<PembeliController> list)
+    {
+        for (int i = list.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            PembeliController tmp = list[i];
+            list[i] = list[j];
+            list[j] = tmp;
+        }
+    }
+
+    private static PembeliController PickFromShuffledDeck(
+        List<PembeliController> deck,
+        List<PembeliController> readyPool,
+        int lastNumber)
+    {
+        if (readyPool == null || readyPool.Count == 0)
+            return null;
+
+        // Bersihkan entri deck yang sudah tidak siap di waiting pool
+        for (int i = deck.Count - 1; i >= 0; i--)
+        {
+            if (deck[i] == null || !readyPool.Contains(deck[i]))
+                deck.RemoveAt(i);
+        }
+
+        // Jika deck habis, isi ulang dengan urutan Fisher-Yates acak yang baru
+        if (deck.Count == 0)
+        {
+            deck.AddRange(readyPool);
+            ShuffleVisitorList(deck);
+            if (deck.Count > 1 && deck[0] != null && deck[0].BuyerNumber == lastNumber)
+            {
+                int swapIdx = Random.Range(1, deck.Count);
+                PembeliController tmp = deck[0];
+                deck[0] = deck[swapIdx];
+                deck[swapIdx] = tmp;
+            }
+        }
+
+        PembeliController picked = deck[0];
+        deck.RemoveAt(0);
+        return picked;
     }
 
     private PembeliController SpawnRuntimeCloneVisitor(PembeliController template, string objName, int number, bool isAnomaly, Vector3 spawnPos)
@@ -699,18 +785,29 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
     private void InitializeRandomArrivalSchedule()
     {
-        PembeliController firstBuyer = null;
-        foreach (PembeliController v in _allVisitors)
+        List<PembeliController> humanPool = new List<PembeliController>();
+        for (int i = 0; i < _allVisitors.Count; i++)
         {
-            if (v != null && !v.IsAnomaly && v.BuyerNumber == 1)
-            {
-                firstBuyer = v;
-                break;
-            }
+            PembeliController v = _allVisitors[i];
+            if (v != null && !v.IsAnomaly)
+                humanPool.Add(v);
         }
 
-        if (firstBuyer == null && _allVisitors.Count > 0)
-            firstBuyer = _allVisitors[0];
+        List<PembeliController> openingCandidates = new List<PembeliController>(humanPool);
+        // Mulai Malam 2+, anomali menyamar juga berpeluang menjadi tamu pembuka agar pola kedatangan tidak selalu sama
+        if (_currentLevel >= 2 && _disguisedAnomalies.Count > 0 && Random.value < 0.32f)
+        {
+            openingCandidates.AddRange(_disguisedAnomalies);
+        }
+
+        ShuffleVisitorList(openingCandidates);
+        PembeliController firstBuyer = openingCandidates.Count > 0
+            ? openingCandidates[0]
+            : (_allVisitors.Count > 0 ? _allVisitors[0] : null);
+
+        _shuffledHumanDeck.Clear();
+        _shuffledDisguisedDeck.Clear();
+        _shuffledOvertDeck.Clear();
 
         foreach (PembeliController v in _allVisitors)
         {
@@ -721,10 +818,11 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                 v.PutInWaitingPool();
         }
 
-        _nextDispatchTimer = Random.Range(minArrivalInterval, maxArrivalInterval);
-        _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
-        _buyersDispatchedSinceLastAnomaly = 1;
-        _lastDispatchedBuyerIndex = 1;
+        _nextDispatchTimer = Random.Range(minArrivalInterval * 0.65f, maxArrivalInterval * 1.05f);
+        _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval * 0.55f, maxAnomalyInterval * 1.1f);
+        _buyersDispatchedSinceLastAnomaly = Random.Range(0, 2);
+        _lastDispatchedBuyerIndex = (firstBuyer != null && !firstBuyer.IsAnomaly) ? firstBuyer.BuyerNumber : -1;
+        _lastDispatchedAnomalyIndex = (firstBuyer != null && firstBuyer.IsAnomaly) ? firstBuyer.BuyerNumber : -1;
     }
 
     private void Update()
@@ -801,6 +899,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             return;
         }
 
+        UpdateShiftClock(dt);
         UpdateRandomVisitorDispatcher(dt);
         CleanupQueueAtGerobak();
         UpdateAnomalyProximityAndHeartbeat(dt);
@@ -813,6 +912,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private void UpdateRandomVisitorDispatcher(float dt)
     {
         int activeApproachingCount = 0;
+        int unservedHumansCount = 0;
         bool anomalyCurrentlyActive = false;
 
         for (int i = 0; i < _allVisitors.Count; i++)
@@ -825,8 +925,16 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                 activeApproachingCount++;
                 if (v.IsAnomaly)
                     anomalyCurrentlyActive = true;
+                else
+                    unservedHumansCount++;
             }
         }
+
+        // Setelah jam 03:00, hentikan kedatangan baru jika antrean + terjual sudah mencukupi target porsi;
+        // jika masih kurang dari target, hanya kirim pelanggan manusia secukupnya untuk melunasi target.
+        bool closingNeedsMoreHumans = PembeliController.TotalPortionsSold + unservedHumansCount < TargetPortionsToWin;
+        if (_isClosingTimeReached && !closingNeedsMoreHumans)
+            return;
 
         _nextDispatchTimer -= dt;
         if (_nextDispatchTimer > 0f)
@@ -858,7 +966,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         bool anomalyCooldownFinished = Time.time >= _nextAnomalyDispatchTime;
         bool hasAnyAnomalyReady = readyOvertAnomalies.Count > 0 || readyDisguisedAnomalies.Count > 0;
-        bool shouldSpawnAnomaly = anomalyCooldownFinished &&
+        bool shouldSpawnAnomaly = !_isClosingTimeReached &&
+                                  anomalyCooldownFinished &&
                                   !anomalyCurrentlyActive &&
                                   hasAnyAnomalyReady &&
                                   (_buyersDispatchedSinceLastAnomaly >= 2
@@ -871,57 +980,45 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             bool pickDisguised = readyDisguisedAnomalies.Count > 0 &&
                                  (readyOvertAnomalies.Count == 0 || Random.value < cfg.disguisedAnomalyChance);
             List<PembeliController> pool = pickDisguised ? readyDisguisedAnomalies : readyOvertAnomalies;
+            List<PembeliController> deck = pickDisguised ? _shuffledDisguisedDeck : _shuffledOvertDeck;
 
-            PembeliController pickedAnomaly = pool[Random.Range(0, pool.Count)];
-            if (pool.Count > 1 && pickedAnomaly.BuyerNumber == _lastDispatchedAnomalyIndex)
+            PembeliController pickedAnomaly = PickFromShuffledDeck(deck, pool, _lastDispatchedAnomalyIndex);
+            if (pickedAnomaly != null)
             {
-                for (int i = 0; i < pool.Count; i++)
-                {
-                    if (pool[i].BuyerNumber != _lastDispatchedAnomalyIndex)
-                    {
-                        pickedAnomaly = pool[i];
-                        break;
-                    }
-                }
+                _lastDispatchedAnomalyIndex = pickedAnomaly.BuyerNumber;
+                pickedAnomaly.DispatchToGerobakNow();
+                _buyersDispatchedSinceLastAnomaly = 0;
+                _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval * 0.85f, maxAnomalyInterval * 1.15f);
+                _nextDispatchTimer = Random.Range(minArrivalInterval + 0.8f, maxArrivalInterval + 1.4f);
             }
-
-            _lastDispatchedAnomalyIndex = pickedAnomaly.BuyerNumber;
-            pickedAnomaly.DispatchToGerobakNow();
-            _buyersDispatchedSinceLastAnomaly = 0;
-            _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
-            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.0f, maxArrivalInterval + 1.2f);
             return;
         }
 
         if (readyBuyers.Count > 0)
         {
-            PembeliController pickedBuyer = readyBuyers[Random.Range(0, readyBuyers.Count)];
-            if (readyBuyers.Count > 1 && pickedBuyer.BuyerNumber == _lastDispatchedBuyerIndex)
+            PembeliController pickedBuyer = PickFromShuffledDeck(_shuffledHumanDeck, readyBuyers, _lastDispatchedBuyerIndex);
+            if (pickedBuyer != null)
             {
-                for (int i = 0; i < readyBuyers.Count; i++)
-                {
-                    if (readyBuyers[i].BuyerNumber != _lastDispatchedBuyerIndex)
-                    {
-                        pickedBuyer = readyBuyers[i];
-                        break;
-                    }
-                }
+                pickedBuyer.DispatchToGerobakNow();
+                _lastDispatchedBuyerIndex = pickedBuyer.BuyerNumber;
+                _buyersDispatchedSinceLastAnomaly++;
             }
-
-            pickedBuyer.DispatchToGerobakNow();
-            _lastDispatchedBuyerIndex = pickedBuyer.BuyerNumber;
-            _buyersDispatchedSinceLastAnomaly++;
-            _nextDispatchTimer = Random.Range(minArrivalInterval, maxArrivalInterval);
+            _nextDispatchTimer = Random.Range(minArrivalInterval * 0.85f, maxArrivalInterval * 1.1f);
         }
         else if (anomalyCooldownFinished && !anomalyCurrentlyActive && hasAnyAnomalyReady)
         {
-            List<PembeliController> pool = readyDisguisedAnomalies.Count > 0 ? readyDisguisedAnomalies : readyOvertAnomalies;
-            PembeliController pickedAnomaly = pool[Random.Range(0, pool.Count)];
-            _lastDispatchedAnomalyIndex = pickedAnomaly.BuyerNumber;
-            pickedAnomaly.DispatchToGerobakNow();
-            _buyersDispatchedSinceLastAnomaly = 0;
-            _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
-            _nextDispatchTimer = Random.Range(minArrivalInterval + 1.0f, maxArrivalInterval + 1.2f);
+            bool pickDisguised = readyDisguisedAnomalies.Count > 0;
+            List<PembeliController> pool = pickDisguised ? readyDisguisedAnomalies : readyOvertAnomalies;
+            List<PembeliController> deck = pickDisguised ? _shuffledDisguisedDeck : _shuffledOvertDeck;
+            PembeliController pickedAnomaly = PickFromShuffledDeck(deck, pool, _lastDispatchedAnomalyIndex);
+            if (pickedAnomaly != null)
+            {
+                _lastDispatchedAnomalyIndex = pickedAnomaly.BuyerNumber;
+                pickedAnomaly.DispatchToGerobakNow();
+                _buyersDispatchedSinceLastAnomaly = 0;
+                _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval * 0.85f, maxAnomalyInterval * 1.15f);
+                _nextDispatchTimer = Random.Range(minArrivalInterval + 0.8f, maxArrivalInterval * 1.4f);
+            }
         }
         else
         {
@@ -949,11 +1046,12 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         }
         else if (slotIndex == 1)
         {
-            slotWorldPos = _cartWindowCenterXZ + _cartFrontDir * (baseStopDist + 130f) + rightSide * 62f;
+            // Arahkan antrean ke sisi jalan terbuka (-rightSide) agar tidak menabrak/masuk ke area tenda biru
+            slotWorldPos = _cartWindowCenterXZ + _cartFrontDir * (baseStopDist + 105f) - rightSide * 48f;
         }
         else
         {
-            slotWorldPos = _cartWindowCenterXZ + _cartFrontDir * (baseStopDist + 245f) - rightSide * 54f;
+            slotWorldPos = _cartWindowCenterXZ + _cartFrontDir * (baseStopDist + 205f) - rightSide * 92f;
         }
 
         lookTargetPos = _penjualTransform != null
@@ -1251,6 +1349,46 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         maxAnomalyInterval = _currentLevelConfig.maxAnomalyInterval;
         anomalyDamageDelaySeconds = _currentLevelConfig.anomalyDamageDelay;
         anomalyScanDuration = _currentLevelConfig.scannerDuration;
+        _shiftDurationSeconds = _currentLevel <= 1 ? 135f : (_currentLevel == 2 ? 155f : 175f);
+    }
+
+    private int CountUnservedHumansAtGerobak()
+    {
+        int count = 0;
+        for (int i = 0; i < _allVisitors.Count; i++)
+        {
+            PembeliController v = _allVisitors[i];
+            if (v != null && !v.IsAnomaly && v.IsActiveInGerobakFlow)
+                count++;
+        }
+        return count;
+    }
+
+    private void UpdateShiftClock(float dt)
+    {
+        if (_isGameOver || _isGameWon)
+            return;
+
+        if (!_isClosingTimeReached)
+        {
+            _shiftElapsedSeconds += dt;
+            if (_shiftElapsedSeconds >= ShiftDurationSeconds)
+            {
+                _shiftElapsedSeconds = ShiftDurationSeconds;
+                _isClosingTimeReached = true;
+                ShowSystemBanner(
+                    GameLocalization.L(
+                        "JAM 03:00! Layani seluruh pelanggan tersisa hingga target porsi tercapai.",
+                        "03:00 CLOSING! Serve all remaining customers until the target is met."),
+                    new Color(0.84f, 0.46f, 0.14f, 0.95f),
+                    3.2f
+                );
+            }
+        }
+        else if (IsTargetPortionsComplete && CountUnservedHumansAtGerobak() == 0)
+        {
+            TriggerGameWin();
+        }
     }
 
     public void RefreshDifficultyForCurrentLevel()
@@ -1407,6 +1545,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         _currentScannerTarget = null;
         _anomalyScanProgress = 0f;
         _isCameraOpen = false;
+        _shiftElapsedSeconds = 0f;
+        _isClosingTimeReached = false;
         PembeliController.ResetAllSalesAndScoreStats();
         _nextAnomalyDispatchTime = Time.time + Random.Range(minAnomalyInterval, maxAnomalyInterval);
         _anomalyUnseatedDangerTimer = 0f;
@@ -1446,8 +1586,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         ShowSystemBanner(
             GameLocalization.L(
-                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} dimulai. Target: {targetPortionsToWin} porsi.",
-                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} started. Target: {targetPortionsToWin} orders."),
+                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} dimulai. Target: {targetPortionsToWin} pelanggan (Tutup 03:00).",
+                $"{GameSaveManager.GetLevelConfig(_currentLevel).shiftTitle} started. Target: {targetPortionsToWin} customers (Close 03:00)."),
             new Color(0.16f, 0.56f, 0.36f, 0.95f),
             2.8f
         );
@@ -1502,8 +1642,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             }
         }
 
-        // Tekan E sekali untuk duduk, tekan lagi untuk berdiri.
-        if (Input.GetKeyDown(sitHoldKey))
+        // Tekan E untuk duduk / berdiri saat kamera Bio-Scanner tidak sedang dibuka
+        // (saat kamera [C] terbuka, tombol E dipakai khusus untuk Usir / Pindai Target).
+        if (!_isCameraOpen && Input.GetKeyDown(sitHoldKey))
         {
             if (_isPlayerSeated)
                 StandUpPenjualFromChair();
@@ -1712,8 +1853,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             if (!_isCameraOpen)
                 return GameLocalization.L("[F] Buka Bio-Scanner", "[F] Open Bio-Scanner");
             return _currentScannerTarget != null
-                ? GameLocalization.L("[F] Pindai Target", "[F] Scan Target")
-                : GameLocalization.L("Arahkan ke Pengunjung", "Aim at Visitor");
+                ? GameLocalization.L("Tekan [E] Usir / Pindai Target", "Press [E] Purge / Scan Target")
+                : GameLocalization.L("Arahkan ke Pengunjung  [E]", "Aim at Visitor  [E]");
         }
 
         if (SecretClueItem.Instance != null && SecretClueItem.Instance.IsSellerNearOrLooking())
@@ -1811,7 +1952,6 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (disguised == null)
             return;
 
-        int num = disguised.DisplayBuyerNumber;
         Vector3 pos = disguised.transform.position;
         Quaternion rot = disguised.transform.rotation;
 
@@ -1827,8 +1967,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         ShowSystemBanner(
             GameLocalization.L(
-                $"KESABARAN HABIS! Pembeli {num} menampakkan wujud anomali! Duduk [E] atau Scan [C]!",
-                $"PATIENCE LOST! Customer {num} dropped its disguise! Sit [E] or Scan [C]!"),
+                "KESABARAN HABIS! Pelanggan ini menampakkan wujud anomali! Duduk [E] atau Scan [C]!",
+                "PATIENCE LOST! This customer dropped its disguise! Sit [E] or Scan [C]!"),
             new Color(0.84f, 0.24f, 0.18f, 0.96f),
             3.4f
         );
@@ -1849,12 +1989,11 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         if (scaredCustomer != null)
         {
-            int num = scaredCustomer.DisplayBuyerNumber;
             scaredCustomer.FleeScaredByAnomaly();
             ShowSystemBanner(
                 GameLocalization.L(
-                    $"Anomali pergi, tetapi Pembeli {num} di antrean ikut kabur ketakutan!",
-                    $"The anomaly left, but Customer {num} in the queue fled in fear!"),
+                    "Anomali pergi, tetapi seorang pelanggan di antrean ikut kabur ketakutan!",
+                    "The anomaly left, but a customer in the queue fled in fear!"),
                 new Color(0.86f, 0.46f, 0.16f, 0.96f),
                 3.2f
             );
@@ -1935,8 +2074,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                     _cameraFlashAlpha = 0.35f;
                     ShowSystemBanner(
                         GameLocalization.L(
-                            $"Bio-Scan Selesai: Pembeli {_currentScannerTarget.DisplayBuyerNumber} Terverifikasi Manusia.",
-                            $"Bio-Scan Complete: Customer {_currentScannerTarget.DisplayBuyerNumber} Verified Human."),
+                            "Bio-Scan Selesai: Pelanggan Terverifikasi Manusia.",
+                            "Bio-Scan Complete: Customer Verified Human."),
                         new Color(0.18f, 0.56f, 0.38f, 0.94f),
                         2.4f
                     );
@@ -1946,6 +2085,11 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         else if (_currentScannerTarget == null)
         {
             _anomalyScanProgress = Mathf.MoveTowards(_anomalyScanProgress, 0f, dt * 0.8f);
+        }
+
+        if (Input.GetKeyDown(KeyCode.E))
+        {
+            TryManualPurgeOrScanButton();
         }
     }
 
@@ -2011,8 +2155,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             {
                 ShowSystemBanner(
                     GameLocalization.L(
-                        $"SALAH TUDUH! Pembeli {target.DisplayBuyerNumber} adalah manusia asli (-1 Hati)!",
-                        $"FALSE CALL! Customer {target.DisplayBuyerNumber} is a real human (-1 Heart)!"),
+                        "SALAH TUDUH! Pelanggan ini adalah manusia asli (-1 Hati)!",
+                        "FALSE CALL! This customer is a real human (-1 Heart)!"),
                     new Color(0.79f, 0.19f, 0.17f, 0.96f),
                     3.2f
                 );
@@ -2022,8 +2166,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
             {
                 ShowSystemBanner(
                     GameLocalization.L(
-                        $"Salah Tuduh: Pembeli {target.DisplayBuyerNumber} adalah manusia asli (-75 PTS)!",
-                        $"False Call: Customer {target.DisplayBuyerNumber} is a real human (-75 PTS)!"),
+                        "Salah Tuduh: Pelanggan ini adalah manusia asli (-75 PTS)!",
+                        "False Call: This customer is a real human (-75 PTS)!"),
                     new Color(0.84f, 0.46f, 0.14f, 0.96f),
                     3.0f
                 );
@@ -2628,8 +2772,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         dashSub.normal.textColor = new Color(0.72f, 0.86f, 1f, 0.92f);
 
         string activeQueueText = front != null && !front.IsAnomaly
-            ? $"Dilayani: Pembeli {front.BuyerNumber} ({front.GetShortStateLabel()})"
-            : "Menunggu Kedatangan Pembeli...";
+            ? $"Dilayani: Pelanggan ({front.GetShortStateLabel()})"
+            : "Menunggu Kedatangan Pelanggan...";
 
         GUI.Label(new Rect(dashCard.x + 14f, dashCard.y + 8f, dashCard.width - 24f, 20f), activeQueueText, dashHeader);
         DrawRect(new Rect(dashCard.x + 14f, dashCard.y + 30f, dashCard.width - 28f, 1f), new Color(1f, 1f, 1f, 0.14f));
@@ -3001,7 +3145,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
                     tagStyle.normal.textColor = safeGreen;
                     Rect tagBg = new Rect(humanBox.center.x - 102f, humanBox.y - 24f, 204f, 20f);
                     DrawRect(tagBg, new Color(0.03f, 0.12f, 0.08f, 0.85f * alpha));
-                    GUI.Label(tagBg, $"[✓ PEMBELI {v.BuyerNumber}: MANUSIA AMAN]", tagStyle);
+                    GUI.Label(tagBg, "[✓ PELANGGAN: MANUSIA AMAN]", tagStyle);
                 }
             }
         }

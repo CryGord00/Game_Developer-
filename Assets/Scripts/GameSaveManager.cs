@@ -495,7 +495,7 @@ public static class GameSaveManager
                 {
                     levelNumber = 1,
                     shiftTitle = GameLocalization.L("Malam 1: Gerobak Pertama", "Night 1: First Stall Shift"),
-                    targetPortions = 5,
+                    targetPortions = 8,
                     minBuyerInterval = 3.8f,
                     maxBuyerInterval = 6.8f,
                     minAnomalyInterval = 22f,
@@ -514,7 +514,7 @@ public static class GameSaveManager
                 {
                     levelNumber = 2,
                     shiftTitle = GameLocalization.L("Malam 2: Gerimis Tengah Malam", "Night 2: Midnight Drizzle"),
-                    targetPortions = 7,
+                    targetPortions = 9,
                     minBuyerInterval = 3.2f,
                     maxBuyerInterval = 6.0f,
                     minAnomalyInterval = 17f,
@@ -533,7 +533,7 @@ public static class GameSaveManager
                 {
                     levelNumber = 3,
                     shiftTitle = GameLocalization.L("Malam 3: Tamu Tak Diundang", "Night 3: Uninvited Guests"),
-                    targetPortions = 9,
+                    targetPortions = 10,
                     minBuyerInterval = 2.8f,
                     maxBuyerInterval = 5.2f,
                     minAnomalyInterval = 14f,
@@ -553,7 +553,7 @@ public static class GameSaveManager
                 {
                     levelNumber = lvl,
                     shiftTitle = GameLocalization.L($"Malam {lvl}: Shift Tanpa Ujung", $"Night {lvl}: Endless Shift"),
-                    targetPortions = 9 + extra * 2,
+                    targetPortions = 10 + extra * 2,
                     minBuyerInterval = Mathf.Max(2.0f, 2.8f - extra * 0.2f),
                     maxBuyerInterval = Mathf.Max(3.8f, 5.2f - extra * 0.25f),
                     minAnomalyInterval = Mathf.Max(10f, 14f - extra * 1.0f),

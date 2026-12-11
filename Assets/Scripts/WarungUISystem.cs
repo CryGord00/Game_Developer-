@@ -149,6 +149,11 @@ public class WarungUISystem : MonoBehaviour
     private Text _healthStateText;
     private Text _shiftTitleText;
     private Text _scoreAndMoneyText;
+    private Text _hudClockTimeText;
+    private Text _hudClockSubText;
+    private Text _hudFpsText;
+    private int _fpsFrameCount;
+    private float _fpsAccumTimer;
 
     // Danger Heartbeat Card
     private GameObject _dangerCard;
@@ -707,6 +712,30 @@ public class WarungUISystem : MonoBehaviour
         _scoreAndMoneyText = CreateText("ScoreMoneyText", topLeftAnchor.transform, "Rp 0  |  0 PTS", 13, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
         SetRect(_scoreAndMoneyText.rectTransform, 14f, -74f, 228f, 20f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
+        // Top-Right Shift Clock Card (Jam dalam game 00:00 -> 03:00 agar pemain tahu batas berakhirnya shift)
+        GameObject topRightClock = CreateElevatedModal("TopRightShiftClock", _hudRoot.transform, 198f, 78f, ColHairline, raycastBlock: false);
+        SetRect(topRightClock.GetComponent<RectTransform>(), -24f, -20f, 198f, 78f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+
+        GameObject trAccent = CreateSolidBox("TopRightAccentStrip", topRightClock.transform, ColAccentAmber);
+        trAccent.GetComponent<Image>().raycastTarget = false;
+        SetRect(trAccent.GetComponent<RectTransform>(), -1f, 0f, 3f, 54f, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f));
+
+        _hudClockTimeText = CreateText("ShiftClockDigits", topRightClock.transform, "00:00", 26, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleRight, _monoFont);
+        SetRect(_hudClockTimeText.rectTransform, -14f, -10f, 170f, 32f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+
+        GameObject trHairline = CreateSolidBox("TopRightHairline", topRightClock.transform, ColHairline);
+        trHairline.GetComponent<Image>().raycastTarget = false;
+        SetRect(trHairline.GetComponent<RectTransform>(), 14f, -46f, 168f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+        _hudClockSubText = CreateText("ShiftClockSub", topRightClock.transform, "TUTUP 03:00  |  M 1/3", 11, FontStyle.Bold, ColTextMuted, TextAnchor.MiddleRight, _monoFont);
+        SetRect(_hudClockSubText.rectTransform, -14f, -52f, 170f, 18f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+
+        // Compact Live FPS Counter tepat di bawah panel jam pojok kanan atas
+        GameObject fpsBadge = CreateElevatedModal("TopRightFpsBadge", _hudRoot.transform, 86f, 24f, ColHairline, raycastBlock: false);
+        SetRect(fpsBadge.GetComponent<RectTransform>(), -24f, -104f, 86f, 24f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+        _hudFpsText = CreateText("HudFpsText", fpsBadge.transform, "60 FPS", 11, FontStyle.Bold, ColSafeJade, TextAnchor.MiddleCenter, _monoFont);
+        StretchFull(_hudFpsText.rectTransform, 4f, 4f);
+
         // Top-Center Danger Heartbeat Card
         _dangerCard = CreateElevatedModal("DangerMonitorCard", _hudRoot.transform, 460f, 74f, ColDangerCrimson, raycastBlock: false);
         SetRect(_dangerCard.GetComponent<RectTransform>(), 0f, -20f, 460f, 74f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f));
@@ -1167,6 +1196,38 @@ public class WarungUISystem : MonoBehaviour
             $"Night {nightTag}  |  {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} Orders"));
         SetTextIfChanged(_scoreAndMoneyText, $"Rp {sys.TotalMoneyWithCarry:N0}  |  {sys.TotalScorePoints} PTS");
 
+        if (_hudClockTimeText != null)
+        {
+            SetTextIfChanged(_hudClockTimeText, sys.FormattedShiftClock);
+            bool closing = sys.IsClosingTimeReached;
+            bool nearClose = sys.ShiftProgressNormalized >= 0.85f;
+            _hudClockTimeText.color = closing ? ColAccentAmber : (nearClose ? new Color(0.95f, 0.72f, 0.25f, 1f) : ColTextParchment);
+        }
+        if (_hudClockSubText != null)
+        {
+            string clockSub = sys.IsClosingTimeReached
+                ? GameLocalization.L($"LAYANI SISA | M {nightTag}", $"SERVE REST | N {nightTag}")
+                : GameLocalization.L($"TARGET {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} | M {nightTag}", $"TARGET {PembeliController.TotalPortionsSold}/{sys.TargetPortionsToWin} | N {nightTag}");
+            SetTextIfChanged(_hudClockSubText, clockSub);
+            _hudClockSubText.color = sys.IsClosingTimeReached ? ColAccentAmber : ColTextMuted;
+        }
+
+        if (_hudFpsText != null)
+        {
+            _fpsFrameCount++;
+            _fpsAccumTimer += Time.unscaledDeltaTime;
+            if (_fpsAccumTimer >= 0.25f)
+            {
+                int fps = Mathf.Max(0, Mathf.RoundToInt(_fpsFrameCount / Mathf.Max(0.0001f, _fpsAccumTimer)));
+                SetTextIfChanged(_hudFpsText, $"{fps} FPS");
+                _hudFpsText.color = fps >= 45
+                    ? ColSafeJade
+                    : (fps >= 25 ? new Color(0.95f, 0.72f, 0.25f, 1f) : ColDangerCrimson);
+                _fpsFrameCount = 0;
+                _fpsAccumTimer = 0f;
+            }
+        }
+
         bool showDanger = sys.SmoothedDangerLevel > 0.05f;
         _dangerCard.SetActive(showDanger);
         float vigAlpha = Mathf.Max(sys.DamageFlashAlpha * 0.42f, showDanger ? (sys.SmoothedDangerLevel * 0.22f + sys.HeartbeatPulseValue * 0.24f) : 0f);
@@ -1263,6 +1324,9 @@ public class WarungUISystem : MonoBehaviour
             : GameLocalization.L("ANCAMAN!", "THREAT!"));
         _cameraHeaderText.color = camOpen ? ColSafeJade : ColDangerCrimson;
         SetTextIfChanged(_cameraToggleBtnLabel, camOpen ? GameLocalization.L("Tutup [C]", "Close [C]") : GameLocalization.L("Kamera [C]", "Camera [C]"));
+        SetTextIfChanged(_hudBottomKeysText, camOpen
+            ? GameLocalization.L("[E] Usir Target   [C] Tutup   [ESC] Jeda", "[E] Purge Target   [C] Close   [ESC] Pause")
+            : GameLocalization.L("[E] Kursi   [C] Scan   [ESC] Jeda", "[E] Chair   [C] Scan   [ESC] Pause"));
         _cameraScanBtn.gameObject.SetActive(camOpen);
         _scannerOverlayRoot.SetActive(camOpen);
         _scannerFlashOverlay.color = new Color(0.85f, 1f, 0.92f, Mathf.Clamp01(sys.CameraFlashAlpha * 0.45f));
@@ -1290,7 +1354,7 @@ public class WarungUISystem : MonoBehaviour
                         if (target.IsScanConfirmedHuman)
                         {
                             _scannerTargetBoxBorder.color = ColSafeJade;
-                            _scannerTargetHeaderText.text = GameLocalization.L($"PEMBELI {target.DisplayBuyerNumber}", $"CUSTOMER {target.DisplayBuyerNumber}");
+                            _scannerTargetHeaderText.text = GameLocalization.L("PELANGGAN", "CUSTOMER");
                             _scannerTargetHeaderText.color = ColSafeJade;
                             _scannerTargetStatusText.text = GameLocalization.L("TERVERIFIKASI: MANUSIA", "VERIFIED: HUMAN");
                             _scannerTargetProgressFill.color = ColSafeJade;
@@ -1310,7 +1374,7 @@ public class WarungUISystem : MonoBehaviour
                     {
                         float p = Mathf.Clamp01(sys.ScannerProgress);
                         _scannerTargetBoxBorder.color = ColAccentAmber;
-                        _scannerTargetHeaderText.text = GameLocalization.L($"MEMINDAI PEMBELI {target.DisplayBuyerNumber}", $"SCANNING CUSTOMER {target.DisplayBuyerNumber}");
+                        _scannerTargetHeaderText.text = GameLocalization.L("MEMINDAI PELANGGAN", "SCANNING CUSTOMER");
                         _scannerTargetHeaderText.color = ColAccentAmber;
                         _scannerTargetStatusText.text = GameLocalization.L($"Memeriksa bio-sign... {Mathf.RoundToInt(p * 100f)}%", $"Reading bio-sign... {Mathf.RoundToInt(p * 100f)}%");
                         _scannerTargetProgressFill.color = ColAccentAmber;
@@ -1327,9 +1391,9 @@ public class WarungUISystem : MonoBehaviour
                 _scannerTargetBox.SetActive(false);
             }
 
-            _cameraScanBtnLabel.text = target != null
-                ? GameLocalization.L("Usir / Tandai", "Flag / Purge")
-                : GameLocalization.L("Pindai Area", "Scan Area");
+            SetTextIfChanged(_cameraScanBtnLabel, target != null
+                ? GameLocalization.L("Usir / Tandai [E]", "Flag / Purge [E]")
+                : GameLocalization.L("Pindai Area [E]", "Scan Area [E]"));
         }
     }
 
