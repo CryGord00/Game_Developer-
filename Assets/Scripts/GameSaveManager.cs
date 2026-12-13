@@ -89,6 +89,7 @@ public class WarungSaveDatabase
     public int languageIndex = 0;       // 0 = Indonesia, 1 = English
     public int difficultyTier = 1;      // 0 = Mudah/Easy, 1 = Normal, 2 = Susah/Hard
     public bool isFullscreen = true;
+    public bool hasCompletedTutorial;
     public List<WarungSaveSlotData> slots = new List<WarungSaveSlotData>();
 }
 
@@ -377,6 +378,14 @@ public static class GameSaveManager
     public static void UpdateDifficulty(int tier)
     {
         Database.difficultyTier = Mathf.Clamp(tier, 0, 2);
+        SaveDatabaseToDisk(out _);
+    }
+
+    public static void SetTutorialCompleted(bool completed)
+    {
+        if (Database.hasCompletedTutorial == completed)
+            return;
+        Database.hasCompletedTutorial = completed;
         SaveDatabaseToDisk(out _);
     }
 
