@@ -2002,6 +2002,8 @@ MonoBehaviour:
   anomalyScanDuration: 2.1
   malamBacksoundClip: {fileID: 8300000, guid: 0c53baea1c7846748a07d530a13be920, type: 3}
   malamBacksoundVolume: 0.45
+  homeMenuBgmClip: {fileID: 0}
+  homeMenuBgmVolume: 1
   detakJantungClip: {fileID: 8300000, guid: f6c5551f4acf589429ab74fe86755450, type: 3}
   detakJantungMaxVolume: 0.95
 --- !u!82 &700179411
@@ -2219,6 +2221,10 @@ MonoBehaviour:
   sateCookDuration: 3
   bakarSoundClip: {fileID: 8300000, guid: 23b91f573c38b7449953d51043a4606e, type: 3}
   bakarSoundVolume: 0.85
+  torchFullVolumeDistance: 180
+  torchQuietDistance: 900
+  torchFarVolume: 0.08
+  torchVolumeChangeSpeed: 1.5
 --- !u!1001 &773170897
 PrefabInstance:
   m_ObjectHideFlags: 0

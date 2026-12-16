@@ -61,6 +61,9 @@ public class WarungUISystem : MonoBehaviour
 
     // Root containers
     private GameObject _mainMenuRoot;
+    private CanvasGroup _mainMenuCanvasGroup;
+    private RectTransform _mainMenuLogoRect;
+    private Vector2 _mainMenuLogoBasePosition;
     private GameObject _hudRoot;
     private GameObject _pauseRoot;
     private GameObject _cutsceneRoot;
@@ -100,8 +103,14 @@ public class WarungUISystem : MonoBehaviour
     private bool _saveModalFromPause;
 
     // Save slots UI refs
+    private readonly Image[] _slotCardBackgrounds = new Image[3];
+    private readonly Outline[] _slotCardOutlines = new Outline[3];
+    private readonly Image[] _slotCardAccents = new Image[3];
+    private readonly Text[] _slotNumberTexts = new Text[3];
     private readonly Text[] _slotTitleTexts = new Text[3];
+    private readonly Text[] _slotCheckpointTexts = new Text[3];
     private readonly Text[] _slotDetailTexts = new Text[3];
+    private readonly Image[,] _slotNightProgressMarks = new Image[3, AnomalyCameraAndSeatSystem.NightsPerEndingRun];
     private readonly Button[] _slotPrimaryBtns = new Button[3];
     private readonly Text[] _slotPrimaryBtnLabels = new Text[3];
     private readonly Button[] _slotDeleteBtns = new Button[3];
@@ -382,6 +391,10 @@ public class WarungUISystem : MonoBehaviour
     private void BuildMainMenuRoot(Transform parent)
     {
         _mainMenuRoot = CreateFullStretchPanel("MainMenuRoot", parent, new Color(0f, 0f, 0f, 0f));
+        _mainMenuCanvasGroup = _mainMenuRoot.AddComponent<CanvasGroup>();
+        _mainMenuCanvasGroup.alpha = 0f;
+        _mainMenuCanvasGroup.interactable = false;
+        _mainMenuCanvasGroup.blocksRaycasts = false;
 
         // Gradien gelap pengawasan CCTV di sisi kiri menyatu langsung ke scene 3D gerobak sate
         GameObject scrimObj = new GameObject("LeftAtmosphericScrim");
@@ -514,6 +527,8 @@ public class WarungUISystem : MonoBehaviour
         float targetH = 132f;
         float targetW = targetH * aspect;
         SetRect(raw.rectTransform, -30f, -28f, targetW, targetH, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
+        _mainMenuLogoRect = raw.rectTransform;
+        _mainMenuLogoBasePosition = _mainMenuLogoRect.anchoredPosition;
     }
 
     private void BuildSharedModals(Transform parent)
@@ -521,7 +536,7 @@ public class WarungUISystem : MonoBehaviour
         _modalBackdrop = CreateFullStretchPanel("ModalBackdrop", parent, new Color(0.031f, 0.039f, 0.059f, 0.82f));
         _modalBackdrop.SetActive(false);
 
-        // 1. Save / Load Modal (Editorial hairline rows, bukan kotak bersarang)
+        // 1. Save / Load Modal: tiga kartu checkpoint dengan progres malam.
         _saveSlotsModal = CreateElevatedModal("SaveSlotsModal", _modalBackdrop.transform, 640f, 456f);
 
         _saveModalTitleText = CreateText("SaveTitle", _saveSlotsModal.transform, "Slot Simpanan Shift", 24, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft, _displayFont);
@@ -538,15 +553,48 @@ public class WarungUISystem : MonoBehaviour
             int slotIdx = i;
             float rowTop = -94f - i * 112f;
 
-            GameObject hairline = CreateSolidBox($"SaveHairline_{i}", _saveSlotsModal.transform, ColHairline);
-            SetRect(hairline.GetComponent<RectTransform>(), 28f, rowTop, 584f, 1f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            GameObject card = new GameObject($"SaveSlotCard_{i}");
+            card.transform.SetParent(_saveSlotsModal.transform, false);
+            Image cardBg = card.AddComponent<Image>();
+            cardBg.sprite = _roundedRectSprite;
+            cardBg.type = Image.Type.Sliced;
+            cardBg.color = ColSlotIdle;
+            cardBg.raycastTarget = false;
+            SetRect(cardBg.rectTransform, 28f, rowTop, 584f, 100f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            _slotCardBackgrounds[i] = cardBg;
+
+            Outline cardOutline = card.AddComponent<Outline>();
+            cardOutline.effectColor = ColHairline;
+            cardOutline.effectDistance = new Vector2(1f, -1f);
+            cardOutline.useGraphicAlpha = true;
+            _slotCardOutlines[i] = cardOutline;
+
+            GameObject accent = CreateSolidBox($"SaveSlotAccent_{i}", _saveSlotsModal.transform, ColHairline);
+            accent.GetComponent<Image>().raycastTarget = false;
+            SetRect(accent.GetComponent<RectTransform>(), 28f, rowTop, 4f, 100f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            _slotCardAccents[i] = accent.GetComponent<Image>();
+
+            _slotNumberTexts[i] = CreateText($"SlotNumber_{i}", _saveSlotsModal.transform, $"0{i + 1}", 20, FontStyle.Bold, ColTextMuted, TextAnchor.MiddleLeft, _monoFont);
+            SetRect(_slotNumberTexts[i].rectTransform, 42f, rowTop - 22f, 36f, 28f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
             _slotTitleTexts[i] = CreateText($"SlotTitle_{i}", _saveSlotsModal.transform, $"Slot {i + 1}", 16, FontStyle.Bold, ColTextParchment, TextAnchor.MiddleLeft);
-            SetRect(_slotTitleTexts[i].rectTransform, 28f, rowTop - 14f, 360f, 24f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            SetRect(_slotTitleTexts[i].rectTransform, 86f, rowTop - 14f, 350f, 22f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+            _slotCheckpointTexts[i] = CreateText($"SlotCheckpoint_{i}", _saveSlotsModal.transform, "", 11, FontStyle.Bold, ColAccentAmber, TextAnchor.MiddleLeft, _monoFont);
+            SetRect(_slotCheckpointTexts[i].rectTransform, 86f, rowTop - 38f, 350f, 18f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
 
             _slotDetailTexts[i] = CreateText($"SlotDetail_{i}", _saveSlotsModal.transform, "", 13, FontStyle.Normal, ColTextMuted, TextAnchor.UpperLeft);
-            _slotDetailTexts[i].horizontalOverflow = HorizontalWrapMode.Wrap;
-            SetRect(_slotDetailTexts[i].rectTransform, 28f, rowTop - 42f, 360f, 48f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+            _slotDetailTexts[i].horizontalOverflow = HorizontalWrapMode.Overflow;
+            _slotDetailTexts[i].fontSize = Mathf.RoundToInt(11 * UiTextSupersample);
+            SetRect(_slotDetailTexts[i].rectTransform, 86f, rowTop - 61f, 350f, 20f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+
+            for (int night = 0; night < AnomalyCameraAndSeatSystem.NightsPerEndingRun; night++)
+            {
+                GameObject progressMark = CreateSolidBox($"SlotNight_{i}_{night}", _saveSlotsModal.transform, ColHairline);
+                progressMark.GetComponent<Image>().raycastTarget = false;
+                SetRect(progressMark.GetComponent<RectTransform>(), 86f + night * 35f, rowTop - 87f, 28f, 3f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+                _slotNightProgressMarks[i, night] = progressMark.GetComponent<Image>();
+            }
 
             _slotPrimaryBtns[i] = CreatePrimaryAmberButton($"SlotPrimaryBtn_{i}", _saveSlotsModal.transform, "Muat", () => OnSlotPrimaryClicked(slotIdx), out _slotPrimaryBtnLabels[i]);
             SetRect(_slotPrimaryBtns[i].GetComponent<RectTransform>(), -28f, rowTop - 14f, 134f, 36f, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f));
@@ -1305,16 +1353,32 @@ public class WarungUISystem : MonoBehaviour
             sys.SetTransitioning(true);
 
         WarungLevelConfig cfg = GameSaveManager.GetLevelConfig(Mathf.Max(1, targetLevel));
+        bool isNightChange = sys != null && !sys.IsMainMenuOpen && targetLevel > sys.CurrentLevel;
+        string shiftTheme = cfg.shiftTitle;
+        int titleSeparator = shiftTheme.IndexOf(':');
+        if (titleSeparator >= 0 && titleSeparator < shiftTheme.Length - 1)
+            shiftTheme = shiftTheme.Substring(titleSeparator + 1).Trim();
+
         if (_transitionNightTitleText != null)
-            _transitionNightTitleText.text = cfg.shiftTitle.ToUpperInvariant();
+            _transitionNightTitleText.text = isNightChange
+                ? GameLocalization.L($"MALAM {targetLevel} BERGANTI", $"NIGHT {targetLevel} BEGINS")
+                : cfg.shiftTitle.ToUpperInvariant();
         if (_transitionNightSubText != null)
-            _transitionNightSubText.text = GameLocalization.L(
-                $"00:00  |  TARGET: {cfg.targetPortions} PELANGGAN",
-                $"00:00  |  TARGET: {cfg.targetPortions} CUSTOMERS");
+            _transitionNightSubText.text = isNightChange
+                ? GameLocalization.L(
+                    $"{shiftTheme.ToUpperInvariant()}  |  TARGET {cfg.targetPortions} PORSI",
+                    $"{shiftTheme.ToUpperInvariant()}  |  TARGET {cfg.targetPortions} ORDERS")
+                : GameLocalization.L(
+                    $"00:00  |  TARGET: {cfg.targetPortions} PELANGGAN",
+                    $"00:00  |  TARGET: {cfg.targetPortions} CUSTOMERS");
+        if (_transitionCamTagText != null)
+            _transitionCamTagText.text = isNightChange
+                ? GameLocalization.L("CATATAN SHIFT  |  JAM 03:00", "SHIFT LOG  |  03:00")
+                : "REC  |  CAM-01 GEROBAK SATE";
         if (_transitionHintText != null)
-            _transitionHintText.text = GameLocalization.L(
-                "MEMPERSIAPKAN SHIFT...  [SPACE / KLIK UNTUK LEWATI]",
-                "PREPARING SHIFT...  [SPACE / CLICK TO SKIP]");
+            _transitionHintText.text = isNightChange
+                ? GameLocalization.L("MALAM BARU DIMULAI  •  [SPACE / KLIK UNTUK LEWATI]", "A NEW NIGHT BEGINS  •  [SPACE / CLICK TO SKIP]")
+                : GameLocalization.L("MEMPERSIAPKAN SHIFT...  [SPACE / KLIK UNTUK LEWATI]", "PREPARING SHIFT...  [SPACE / CLICK TO SKIP]");
 
         _levelTransitionRoot.SetActive(true);
         _transitionCanvasGroup.alpha = 0f;
@@ -1349,7 +1413,7 @@ public class WarungUISystem : MonoBehaviour
         }
 
         // 4. Tahan sebentar agar judul malam terbaca jelas (bisa di-skip setelah 0.55s)
-        float holdDur = 1.95f;
+        float holdDur = isNightChange ? 2.45f : 1.95f;
         float holdElapsed = 0f;
         while (holdElapsed < holdDur)
         {
@@ -1403,6 +1467,31 @@ public class WarungUISystem : MonoBehaviour
         bool isEndingSummary = sys.IsEndingActive && !isCutscene;
 
         _mainMenuRoot.SetActive(isMainMenu);
+        if (_mainMenuCanvasGroup != null)
+        {
+            if (isMainMenu)
+            {
+                _mainMenuCanvasGroup.alpha = Mathf.MoveTowards(
+                    _mainMenuCanvasGroup.alpha, 1f, Time.unscaledDeltaTime * 2.2f);
+                bool menuReady = _mainMenuCanvasGroup.alpha >= 0.98f;
+                _mainMenuCanvasGroup.interactable = menuReady;
+                _mainMenuCanvasGroup.blocksRaycasts = menuReady;
+                if (_mainMenuLogoRect != null)
+                {
+                    Vector2 logoPosition = _mainMenuLogoBasePosition;
+                    logoPosition.y += Mathf.Sin(Time.unscaledTime * 1.35f) * 4f;
+                    _mainMenuLogoRect.anchoredPosition = logoPosition;
+                }
+            }
+            else
+            {
+                _mainMenuCanvasGroup.alpha = 0f;
+                _mainMenuCanvasGroup.interactable = false;
+                _mainMenuCanvasGroup.blocksRaycasts = false;
+                if (_mainMenuLogoRect != null)
+                    _mainMenuLogoRect.anchoredPosition = _mainMenuLogoBasePosition;
+            }
+        }
         _pauseRoot.SetActive(!isMainMenu && isPaused && _activeModal == MenuSubModal.None);
         _cutsceneRoot.SetActive(isCutscene);
         _endingSummaryRoot.SetActive(isEndingSummary);
@@ -1467,7 +1556,7 @@ public class WarungUISystem : MonoBehaviour
     private void BuildInteractiveTutorialHudCard()
     {
         _tutorialHudCard = CreateElevatedModal("TutorialHudChecklist", _hudRoot.transform, 312f, 178f, ColHairline, raycastBlock: true);
-        SetRect(_tutorialHudCard.GetComponent<RectTransform>(), 24f, -134f, 312f, 178f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f));
+        SetRect(_tutorialHudCard.GetComponent<RectTransform>(), 24f, 24f, 312f, 178f, Vector2.zero, Vector2.zero, Vector2.zero);
 
         GameObject tutAccent = CreateSolidBox("TutHudAccentStrip", _tutorialHudCard.transform, ColAccentAmber);
         tutAccent.GetComponent<Image>().raycastTarget = false;
@@ -2309,27 +2398,69 @@ public class WarungUISystem : MonoBehaviour
     {
         _saveModalFeedbackText.text = string.IsNullOrEmpty(GameSaveManager.LastLoadError)
             ? (_saveModalFromPause
-                ? GameLocalization.L("Pilih slot untuk menyimpan progress shift saat ini.", "Select a slot to save current shift progress.")
-                : GameLocalization.L("Pilih slot untuk memulai atau melanjutkan shift.", "Select a slot to start or continue a shift."))
+                ? GameLocalization.L("Pilih slot untuk menyimpan checkpoint shift saat ini.", "Select a slot to save the current shift checkpoint.")
+                : GameLocalization.L("Pilih kartu checkpoint untuk memulai atau melanjutkan shift.", "Choose a checkpoint card to start or continue a shift."))
             : GameSaveManager.LastLoadError;
         _saveModalFeedbackText.color = string.IsNullOrEmpty(GameSaveManager.LastLoadError) ? ColTextMuted : ColDangerCrimson;
 
         for (int i = 0; i < 3; i++)
         {
             WarungSaveSlotData slot = GameSaveManager.GetSlot(i);
+            bool isActiveSlot = GameSaveManager.Database.lastActiveSlotIndex == i;
+            if (_slotCardBackgrounds[i] != null)
+                _slotCardBackgrounds[i].color = slot.hasData
+                    ? (isActiveSlot ? ColPanelTimber : ColSlotIdle)
+                    : new Color(0.042f, 0.050f, 0.064f, 0.82f);
+            if (_slotCardOutlines[i] != null)
+                _slotCardOutlines[i].effectColor = slot.hasData && isActiveSlot ? ColAccentAmber : ColHairline;
+            if (_slotCardAccents[i] != null)
+                _slotCardAccents[i].color = slot.hasData ? (isActiveSlot ? ColAccentAmber : ColHairline) : ColSlotIdle;
+
+            _slotNumberTexts[i].color = slot.hasData ? (isActiveSlot ? ColAccentAmber : ColTextParchment) : ColTextMuted;
             if (slot.hasData)
             {
-                string localizedStatus = GameLocalization.LocalizeSavedLabel(slot.lastEndingLabel);
-                _slotTitleTexts[i].text = GameLocalization.L($"Slot {i + 1}: Malam {slot.currentLevel} ({localizedStatus})", $"Slot {i + 1}: Night {slot.currentLevel} ({localizedStatus})");
-                _slotDetailTexts[i].text = GameLocalization.L($"Skor: {slot.totalScore} PTS  |  Uang: Rp {slot.totalMoney:N0}  |  Disimpan: {slot.savedAtIso}", $"Score: {slot.totalScore} PTS  |  Cash: Rp {slot.totalMoney:N0}  |  Saved: {slot.savedAtIso}");
-                _slotPrimaryBtnLabels[i].text = _saveModalFromPause ? GameLocalization.L("Timpa Simpanan", "Overwrite Save") : GameLocalization.L("Muat & Main", "Load & Play");
+                string endingLabel = slot.lastEndingLabel ?? string.Empty;
+                string localizedStatus = GameLocalization.LocalizeSavedLabel(endingLabel);
+                _slotTitleTexts[i].text = GameLocalization.L(
+                    $"SLOT {i + 1}{(isActiveSlot ? "  •  TERAKHIR DIMAINKAN" : "")}",
+                    $"SLOT {i + 1}{(isActiveSlot ? "  •  LAST PLAYED" : "")}");
+                _slotCheckpointTexts[i].text = slot.currentLevel <= AnomalyCameraAndSeatSystem.NightsPerEndingRun
+                    ? GameLocalization.L(
+                        $"CHECKPOINT  •  MALAM {slot.currentLevel}/{AnomalyCameraAndSeatSystem.NightsPerEndingRun}  •  {localizedStatus.ToUpperInvariant()}",
+                        $"CHECKPOINT  •  NIGHT {slot.currentLevel}/{AnomalyCameraAndSeatSystem.NightsPerEndingRun}  •  {localizedStatus.ToUpperInvariant()}")
+                    : GameLocalization.L(
+                        $"CHECKPOINT  •  MODE TANPA AKHIR  •  MALAM {slot.currentLevel}",
+                        $"CHECKPOINT  •  ENDLESS MODE  •  NIGHT {slot.currentLevel}");
+                _slotDetailTexts[i].text = GameLocalization.L(
+                    $"SKOR {slot.totalScore:N0}  •  RP {slot.totalMoney:N0}  •  DISIMPAN {slot.savedAtIso}",
+                    $"SCORE {slot.totalScore:N0}  •  CASH {slot.totalMoney:N0}  •  SAVED {slot.savedAtIso}");
+
+                bool nightCheckpointComplete = endingLabel.IndexOf("Selesai", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                              endingLabel.IndexOf("Complete", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool runComplete = endingLabel.IndexOf("Happy Ending", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   endingLabel.IndexOf("Secret Ending", StringComparison.OrdinalIgnoreCase) >= 0;
+                int completedNights = runComplete
+                    ? AnomalyCameraAndSeatSystem.NightsPerEndingRun
+                    : Mathf.Clamp(slot.currentLevel - 1 + (nightCheckpointComplete ? 1 : 0), 0, AnomalyCameraAndSeatSystem.NightsPerEndingRun);
+                int activeNightIndex = nightCheckpointComplete || runComplete ? -1 : Mathf.Clamp(slot.currentLevel - 1, 0, AnomalyCameraAndSeatSystem.NightsPerEndingRun - 1);
+                for (int night = 0; night < AnomalyCameraAndSeatSystem.NightsPerEndingRun; night++)
+                {
+                    _slotNightProgressMarks[i, night].color = night < completedNights
+                        ? ColSafeJade
+                        : (night == activeNightIndex ? ColAccentAmber : new Color(ColHairline.r, ColHairline.g, ColHairline.b, 0.35f));
+                }
+
+                _slotPrimaryBtnLabels[i].text = _saveModalFromPause ? GameLocalization.L("Timpa Simpanan", "Overwrite Save") : GameLocalization.L("Lanjut Checkpoint", "Continue Checkpoint");
                 _slotDeleteBtns[i].interactable = true;
                 _slotDeleteBtnLabels[i].text = _pendingDeleteSlot == i ? GameLocalization.L("Yakin Hapus?", "Confirm Delete?") : GameLocalization.L("Hapus", "Delete");
             }
             else
             {
-                _slotTitleTexts[i].text = GameLocalization.L($"Slot {i + 1}: Kosong", $"Slot {i + 1}: Empty");
-                _slotDetailTexts[i].text = GameLocalization.L("Belum ada catatan shift pada slot ini.", "No shift record in this slot yet.");
+                _slotTitleTexts[i].text = GameLocalization.L("KOSONG  •  BELUM ADA SIMPANAN", "EMPTY  •  NO SAVE YET");
+                _slotCheckpointTexts[i].text = GameLocalization.L("Checkpoint malam akan muncul di sini.", "Your night checkpoint will appear here.");
+                _slotDetailTexts[i].text = "";
+                for (int night = 0; night < AnomalyCameraAndSeatSystem.NightsPerEndingRun; night++)
+                    _slotNightProgressMarks[i, night].color = new Color(ColHairline.r, ColHairline.g, ColHairline.b, 0.30f);
                 _slotPrimaryBtnLabels[i].text = _saveModalFromPause ? GameLocalization.L("Simpan ke Slot", "Save to Slot") : GameLocalization.L("Mulai di Slot Ini", "Start in This Slot");
                 _slotDeleteBtns[i].interactable = false;
                 _slotDeleteBtnLabels[i].text = GameLocalization.L("Kosong", "Empty");

@@ -21,7 +21,15 @@ public class SateTorchController : MonoBehaviour
     [Header("Audio Bakar Torch")]
     [Tooltip("Sound Bakar saat Torch dinyalakan (Assets/sound/Bakar.mp3).")]
     [SerializeField] private AudioClip bakarSoundClip;
-    [SerializeField] private float bakarSoundVolume = 0.85f;
+    [SerializeField] private float bakarSoundVolume = 0.65f;
+    [Tooltip("Jarak penjual dari panggangan saat suara torch terdengar penuh.")]
+    [SerializeField] private float torchFullVolumeDistance = 180f;
+    [Tooltip("Jarak penjual dari panggangan saat suara torch mencapai volume jauh.")]
+    [SerializeField] private float torchQuietDistance = 900f;
+    [Tooltip("Volume torch saat penjual jauh dari panggangan.")]
+    [SerializeField, Range(0f, 1f)] private float torchFarVolume = 0.08f;
+    [Tooltip("Kecepatan perubahan volume agar peredupan terdengar halus.")]
+    [SerializeField] private float torchVolumeChangeSpeed = 1.5f;
 
     private ParticleSystem[] _torchParticles;
     private Light[] _torchLights;
@@ -587,6 +595,8 @@ public class SateTorchController : MonoBehaviour
 
     private void Update()
     {
+        UpdateTorchVolumeBySellerDistance();
+
         if (_statusBannerTimer > 0f)
         {
             _statusBannerTimer -= Time.deltaTime;
@@ -667,6 +677,47 @@ public class SateTorchController : MonoBehaviour
                 SetTorchState(_isTorchOn);
             }
         }
+    }
+
+    private void UpdateTorchVolumeBySellerDistance()
+    {
+        if (_torchAudio == null)
+            return;
+
+        if (_sellerTransform == null)
+        {
+            PenjualController seller = FindObjectOfType<PenjualController>();
+            if (seller != null)
+                _sellerTransform = seller.transform;
+        }
+
+        if (_grillTransform == null && sateRoot != null)
+        {
+            _grillTransform = FindChildRecursive(sateRoot.transform, "SM_Churrasqueira_3");
+            if (_grillTransform == null)
+                _grillTransform = sateRoot.transform;
+        }
+
+        float targetVolume = bakarSoundVolume;
+        if (_sellerTransform != null && _grillTransform != null)
+        {
+            Vector3 sellerPosition = _sellerTransform.position;
+            Vector3 grillPosition = _grillTransform.position;
+            sellerPosition.y = 0f;
+            grillPosition.y = 0f;
+
+            float distance = Vector3.Distance(sellerPosition, grillPosition);
+            float fade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(
+                torchFullVolumeDistance,
+                Mathf.Max(torchFullVolumeDistance + 0.01f, torchQuietDistance),
+                distance));
+            targetVolume = Mathf.Lerp(bakarSoundVolume, Mathf.Min(bakarSoundVolume, torchFarVolume), fade);
+        }
+
+        _torchAudio.volume = Mathf.MoveTowards(
+            _torchAudio.volume,
+            targetVolume,
+            Mathf.Max(0f, torchVolumeChangeSpeed) * Time.unscaledDeltaTime);
     }
 
     public bool TryToggleTorchFromHeldItem()

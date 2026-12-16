@@ -33,6 +33,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     [Tooltip("Backsound malam dari awal hingga game over (Assets/sound/malambacksoundv1.mp3).")]
     [SerializeField] private AudioClip malamBacksoundClip;
     [SerializeField] private float malamBacksoundVolume = 0.72f;
+    [Tooltip("Musik santai untuk homescreen.")]
+    [SerializeField] private AudioClip homeMenuBgmClip;
+    [SerializeField, Range(0f, 1f)] private float homeMenuBgmVolume = 1f;
     [Tooltip("Sound detak jantung saat anomali mulai datang (Assets/sound/detakjatung.mp3).")]
     [SerializeField] private AudioClip detakJantungClip;
     [SerializeField] private float detakJantungMaxVolume = 0.95f;
@@ -110,6 +113,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private float _heartbeatPulseValue;
     private AudioSource _heartbeatAudioSource;
     private AudioSource _malamBacksoundAudioSource;
+    private AudioSource _homeMenuBgmAudioSource;
     private AudioClip _lubClip;
     private AudioClip _dubClip;
     private bool _playedDubThisBeat;
@@ -351,9 +355,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
         if (IsTargetPortionsComplete)
         {
-            // Sebelum jam 03:00 -> langsung selesai saat target porsi malam tercapai.
-            // Sesudah jam 03:00 -> pastikan seluruh pelanggan manusia yang tersisa di gerobak sudah diberi sate.
-            if (!_isClosingTimeReached || CountUnservedHumansAtGerobak() == 0)
+            // Setiap malam berjalan penuh sampai jam 03:00 (3 menit nyata).
+            // Setelah itu, shift selesai begitu target tercapai dan antrean manusia kosong.
+            if (_isClosingTimeReached && CountUnservedHumansAtGerobak() == 0)
             {
                 TriggerGameWin();
             }
@@ -434,9 +438,6 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
     private void EnsureAudioListenerExists()
     {
         AudioListener.pause = false;
-        if (AudioListener.volume <= 0.01f)
-            AudioListener.volume = 1f;
-
         AudioListener existing = FindObjectOfType<AudioListener>();
         if (existing == null)
         {
@@ -846,26 +847,27 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (_purgeWaveProgress < 1f)
             _purgeWaveProgress = Mathf.Min(1f, _purgeWaveProgress + dt * 1.35f);
 
-        // Pastikan malambacksoundv1 menyala terus dari awal game hingga Game Over
-        if (_malamBacksoundAudioSource != null)
-        {
-            if (_malamBacksoundAudioSource.clip == null && malamBacksoundClip != null)
-            {
-                _malamBacksoundAudioSource.clip = malamBacksoundClip;
-            }
-            if (_malamBacksoundAudioSource.clip != null && !_malamBacksoundAudioSource.isPlaying)
-            {
-                _malamBacksoundAudioSource.loop = true;
-                _malamBacksoundAudioSource.volume = malamBacksoundVolume;
-                _malamBacksoundAudioSource.Play();
-            }
-        }
-
         if (_isMainMenuOpen)
         {
+            UpdateHomeMenuBgm(dt, true);
             StopAllAnomalyAudioImmediate();
             _wasAnomalyThreatActive = false;
             return;
+        }
+
+        UpdateHomeMenuBgm(dt, false);
+        // Pastikan backsound malam hanya terdengar selama permainan.
+        if (_malamBacksoundAudioSource != null)
+        {
+            if (_malamBacksoundAudioSource.clip == null && malamBacksoundClip != null)
+                _malamBacksoundAudioSource.clip = malamBacksoundClip;
+            if (_malamBacksoundAudioSource.clip != null && !_malamBacksoundAudioSource.isPlaying)
+            {
+                _malamBacksoundAudioSource.loop = true;
+                _malamBacksoundAudioSource.Play();
+            }
+            _malamBacksoundAudioSource.volume = Mathf.MoveTowards(
+                _malamBacksoundAudioSource.volume, malamBacksoundVolume, dt * 0.45f);
         }
 
         if (_isGameOver || _isGameWon)
@@ -1351,7 +1353,7 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         maxAnomalyInterval = _currentLevelConfig.maxAnomalyInterval;
         anomalyDamageDelaySeconds = _currentLevelConfig.anomalyDamageDelay;
         anomalyScanDuration = _currentLevelConfig.scannerDuration;
-        _shiftDurationSeconds = _currentLevel <= 1 ? 135f : (_currentLevel == 2 ? 155f : 175f);
+        _shiftDurationSeconds = 180f;
     }
 
     private int CountUnservedHumansAtGerobak()
@@ -2344,6 +2346,9 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
 
     private void SetupMalamBacksoundAndHeartbeatAudio()
     {
+        if (homeMenuBgmClip == null)
+            homeMenuBgmClip = Resources.Load<AudioClip>("Sounds/MenuHomeBGM");
+
         if (malamBacksoundClip == null)
         {
             malamBacksoundClip = FindAudioClipAnywhere(
@@ -2384,6 +2389,8 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         else
             _malamBacksoundAudioSource = gameObject.AddComponent<AudioSource>();
 
+        _homeMenuBgmAudioSource = gameObject.AddComponent<AudioSource>();
+
         // 1. Setup Audio Detak Jantung (menyala saat anomali mulai datang)
         _heartbeatAudioSource.playOnAwake = false;
         _heartbeatAudioSource.spatialBlend = 0f;
@@ -2409,10 +2416,41 @@ public class AnomalyCameraAndSeatSystem : MonoBehaviour
         if (malamBacksoundClip != null)
         {
             _malamBacksoundAudioSource.clip = malamBacksoundClip;
-            if (!_malamBacksoundAudioSource.isPlaying)
-            {
-                _malamBacksoundAudioSource.Play();
-            }
+        }
+
+        _malamBacksoundAudioSource.volume = 0f;
+        _malamBacksoundAudioSource.playOnAwake = false;
+
+        _homeMenuBgmAudioSource.playOnAwake = false;
+        _homeMenuBgmAudioSource.loop = true;
+        _homeMenuBgmAudioSource.spatialBlend = 0f;
+        _homeMenuBgmAudioSource.priority = 16;
+        _homeMenuBgmAudioSource.volume = 0f;
+        _homeMenuBgmAudioSource.clip = homeMenuBgmClip;
+        if (_isMainMenuOpen && homeMenuBgmClip != null)
+            _homeMenuBgmAudioSource.Play();
+    }
+
+    private void UpdateHomeMenuBgm(float dt, bool menuIsOpen)
+    {
+        if (_homeMenuBgmAudioSource == null)
+            return;
+
+        if (menuIsOpen && homeMenuBgmClip != null)
+        {
+            if (_homeMenuBgmAudioSource.clip != homeMenuBgmClip)
+                _homeMenuBgmAudioSource.clip = homeMenuBgmClip;
+            if (!_homeMenuBgmAudioSource.isPlaying)
+                _homeMenuBgmAudioSource.Play();
+            _homeMenuBgmAudioSource.volume = Mathf.MoveTowards(
+                _homeMenuBgmAudioSource.volume, homeMenuBgmVolume, dt * 0.45f);
+        }
+        else
+        {
+            _homeMenuBgmAudioSource.volume = Mathf.MoveTowards(
+                _homeMenuBgmAudioSource.volume, 0f, dt * 0.65f);
+            if (_homeMenuBgmAudioSource.volume <= 0.001f && _homeMenuBgmAudioSource.isPlaying)
+                _homeMenuBgmAudioSource.Stop();
         }
     }
 
